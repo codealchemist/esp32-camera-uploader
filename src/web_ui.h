@@ -150,6 +150,7 @@ and the camera preview stays off until you set one. <a href="/settings" style="c
  <dt>Camera</dt><dd id="cCam">–</dd>
  <dt>Camera login</dt><dd id="cLog">–</dd>
  <dt>Camera connected</dt><dd id="cMq">–</dd>
+ <dt>Camera recovery</dt><dd id="cFix">–</dd>
  <dt>Motion topic</dt><dd id="cTop">–</dd>
  <dt>MQTT login</dt><dd id="cAuth">–</dd>
  <dt>Shots per event</dt><dd id="cShots">–</dd>
@@ -219,8 +220,11 @@ function render(s){
 
  const c=$('cCam');c.textContent='';const a=document.createElement('a');
  a.href='http://'+s.camera+'/';a.target='_blank';a.textContent=s.camera;c.appendChild(a);
- set('cMq',s.mqtt_clients>0?'Yes'+(s.mqtt_clients>1?' ('+s.mqtt_clients+' clients)':''):'No');
+ set('cMq',s.mqtt_clients>0?'Yes'+(s.mqtt_clients>1?' ('+s.mqtt_clients+' clients)':''):'No'+(s.cam_down_s>=60?' · for '+dur(s.cam_down_s):''));
  $('cMq').style.color=s.mqtt_clients>0?'var(--ok)':'var(--wa)';
+ set('cFix',s.cam_fix_last||(s.cam_fix_on?'On · not needed so far':'Off'));
+ $('cFix').title='If the camera stays disconnected for 5 minutes, the bridge restarts its MQTT client, then the camera itself. Turn it off in Settings.';
+ if(s.cam_name){set('ver','v'+s.version+' · '+s.cam_name);document.title='yicam-bridge · '+s.cam_name}
  set('cTop',s.topic);$('cTop').title=s.topic;
  set('cAuth',s.mqtt_auth?'Required':'Open (no password)');
  $('cAuth').style.color=s.mqtt_auth?'':'var(--wa)';
@@ -463,9 +467,11 @@ button:hover{background:#ffffff14}button:disabled{opacity:.5;cursor:default}
 const $=id=>document.getElementById(id),sleep=ms=>new Promise(r=>setTimeout(r,ms));
 // [name, label, type, hint]; type: text | number | secret | new | select:a|b
 const SPEC=[
- ['Camera',[['camHost','Camera IP or host name','text'],
+ ['Camera',[['camName','Camera name','text','Optional, for one bridge per camera: 2–12 lowercase letters or digits, e.g. front. Added to Drive file names and to this bridge’s network name (yicam-bridge-front.local).'],
+  ['camHost','Camera IP or host name','text'],
   ['camUser','Camera web user','text','Leave blank if the camera has no web login.'],
-  ['camPass','Camera web password','secret'],['res','Snapshot resolution','select:high|low']]],
+  ['camPass','Camera web password','secret'],['res','Snapshot resolution','select:high|low'],
+  ['camFix','Restart the camera if it stops sending motion','select:on|off','If the camera stays disconnected for 5 minutes, restart its MQTT client; if that doesn’t help, restart the camera (at most every 30 minutes). Uses the camera login above.']]],
  ['Google Drive',[['scriptUrl','Apps Script web app URL','text'],['token','Apps Script token','secret']]],
  ['Motion (MQTT)',[['mqttUser','MQTT user for the camera','text','Blank means no login: anything on your network can connect.'],
   ['mqttPass','MQTT password','secret'],['topic','Motion topic','text'],

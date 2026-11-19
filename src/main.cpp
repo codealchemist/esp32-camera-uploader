@@ -29,7 +29,9 @@
 #include "root_certs.h"
 #include "web_ui.h"
 
-static const char *FW_VERSION = "0.8.2";
+static const char *FW_VERSION = "0.9.0";
+// Network names get the camera name appended (see hostName()), so several
+// bridges, one per camera, can share a network.
 static const char *HOSTNAME = "yicam-bridge";
 static const char *SETUP_AP_NAME = "YiCam-Setup";
 // The setup network's password is generated per device (see setupApPassword()).
@@ -60,7 +62,24 @@ struct Config {
   uint32_t videoCap = 50;   // clips per day at most
   bool remoteOn = true;     // check in with the Apps Script for control-page requests
   uint32_t pollSec = 30;    // seconds between check-ins
+  String camName;           // optional short name: file names and network names (one bridge per camera)
+  bool camFix = true;       // restart the camera's MQTT client (then the camera) if it stops connecting
 } cfg;
+
+// Camera name: empty, or 2-12 lowercase letters/digits starting with a letter.
+// It goes into Drive file names (…-03-front.jpg), so it must never look like
+// the "-l"/"-r" markers or a sequence number.
+bool validCamName(const String &n) {
+  if (n.isEmpty()) return true;
+  if (n.length() < 2 || n.length() > 12 || n[0] < 'a' || n[0] > 'z') return false;
+  for (char c : n)
+    if (!((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9'))) return false;
+  return true;
+}
+
+String hostName() { return cfg.camName.length() ? String(HOSTNAME) + "-" + cfg.camName : String(HOSTNAME); }
+String apName() { return cfg.camName.length() ? String(SETUP_AP_NAME) + "-" + cfg.camName : String(SETUP_AP_NAME); }
+String camTag() { return cfg.camName.length() ? "-" + cfg.camName : String(""); }
 
 Preferences prefs;
 
@@ -84,7 +103,10 @@ void loadConfig() {
   cfg.videoCap = prefs.getUInt("videoCap", cfg.videoCap);
   cfg.remoteOn = prefs.getBool("remoteOn", cfg.remoteOn);
   cfg.pollSec = prefs.getUInt("pollSec", cfg.pollSec);
+  cfg.camName = prefs.getString("camName", cfg.camName);
+  cfg.camFix = prefs.getBool("camFix", cfg.camFix);
   prefs.end();
+  if (!validCamName(cfg.camName)) cfg.camName = "";
   if (cfg.pollSec < 15) cfg.pollSec = 15;
   if (cfg.pollSec > 300) cfg.pollSec = 300;
   if (cfg.intervalSec < 1) cfg.intervalSec = 1;
@@ -115,6 +137,8 @@ void saveConfig(const Config &c = cfg) {
   prefs.putUInt("videoCap", c.videoCap);
   prefs.putBool("remoteOn", c.remoteOn);
   prefs.putUInt("pollSec", c.pollSec);
+  prefs.putString("camName", c.camName);
+  prefs.putBool("camFix", c.camFix);
   prefs.end();
 }
 
@@ -245,10 +269,12 @@ volatile uint32_t motionSinceMs = 0;
 volatile uint32_t statEvents = 0, statCaptured = 0, statCaptureFail = 0,
                   statUploaded = 0, statUploadFail = 0, statDropped = 0;
 volatile int mqttClients = 0;
+volatile bool camEverConnected = false;  // a client connected since boot
 volatile time_t lastUploadT = 0;
 // Written by the worker task, read by the status page. Guarded by a mutex
 // (not a critical section) because assigning a String allocates.
 String lastError, lastUploaded;
+String lastCamFix;  // last camera recovery action (see cameraLinkWatch())
 SemaphoreHandle_t textMutex;
 
 void setText(String &dst, const String &v) {
@@ -285,6 +311,7 @@ class Broker : public PicoMQTT::Server {
   }
   void on_connected(const char *client_id) override {
     mqttClients++;
+    camEverConnected = true;  // the worker records it in NVS (it owns the NVS writes)
     Serial.printf("[mqtt] client connected: %s\n", client_id);
   }
   void on_disconnected(const char *client_id) override {
@@ -878,7 +905,7 @@ bool uploadSlot(int i) {
   localNames(t, day, stamp);
   char seq[4];
   snprintf(seq, sizeof(seq), "%02u", (unsigned)(sl.seq % 100));
-  String name = (sl.t ? stamp : "notime-" + stamp) + "-" + seq +
+  String name = (sl.t ? stamp : "notime-" + stamp) + "-" + seq + camTag() +
                 ((sl.flags & SLOT_LIVE) ? "-l" : (sl.flags & SLOT_REMOTE) ? "-r" : "") + ".jpg";
   String folder = dayFolder(day);
   if (folder.isEmpty()) return false;
@@ -1087,7 +1114,7 @@ VideoResult uploadVideo(const char *clip) {
   if (!ensureToken()) return VID_FAILED;
   String day, stamp;
   localNames(clipTime(path), day, stamp);
-  String name = stamp + ".mp4";
+  String name = stamp + camTag() + ".mp4";
   String folder = dayFolder(day);
   if (folder.isEmpty()) return VID_FAILED;
 
@@ -1214,6 +1241,7 @@ String pollBody() {
   String j;
   j.reserve(400);
   j += "{\"version\":\"" + String(FW_VERSION) + "\",";
+  j += "\"cam\":\"" + cfg.camName + "\",";
   j += "\"uptime_s\":" + String(millis() / 1000) + ",";
   j += "\"poll_s\":" + String(cfg.pollSec) + ",";
   j += "\"rssi\":" + String(WiFi.RSSI()) + ",";
@@ -1227,6 +1255,7 @@ String pollBody() {
   j += "\"videos_uploaded\":" + String(statVideoUp) + ",";
   j += "\"videos_queued\":" + String(statVideoQueued) + ",";
   j += "\"camera_connected\":" + String(mqttClients > 0 ? "true" : "false") + ",";
+  j += "\"camera_fix\":\"" + jsonEscape(getText(lastCamFix)) + "\",";
   j += "\"last_error\":\"" + jsonEscape(err.substring(0, 160)) + "\",";
   j += "\"ack\":[" + pendingAcks + "]}";
   return j;
@@ -1330,6 +1359,112 @@ void pollRemote() {
 }
 
 // ---------------------------------------------------------------------------
+// Camera link watchdog: yi-hack's MQTT client can stop reconnecting (e.g.
+// after the bridge restarted) while video keeps running, and then no motion
+// reaches the bridge. If no camera has been connected for 5 minutes but the
+// camera's web server answers, restart its MQTT client; if that doesn't bring
+// it back within 3 minutes, reboot the camera (at most every 30 minutes).
+// Only once a camera has ever connected to this bridge (remembered in NVS),
+// so a camera with MQTT deliberately off is never touched; "camFix" turns
+// it off entirely.
+// ---------------------------------------------------------------------------
+static const uint32_t CAMFIX_AFTER_MS = 5UL * 60 * 1000;
+static const uint32_t CAMFIX_REBOOT_AFTER_MS = 3UL * 60 * 1000;
+static const uint32_t CAMFIX_REBOOT_GAP_MS = 30UL * 60 * 1000;
+static const uint32_t CAMFIX_RETRY_MS = 60UL * 1000;
+
+bool camSeen = false;          // a camera has connected to this bridge at some point (NVS "camSeen")
+uint32_t camDownSinceMs = 0;   // when the camera was last seen disconnecting (0 = connected)
+uint8_t camFixStep = 0;        // 0 nothing done, 1 MQTT client restarted, 2 camera rebooted
+uint32_t camFixAtMs = 0, camNextTryMs = 0, camRebootMs = 0;
+volatile uint32_t statCamFixes = 0;
+
+String clockNow() {
+  time_t t = time(nullptr);
+  if (t < 1700000000) return "";
+  struct tm lt;
+  localtime_r(&t, &lt);
+  char b[8];
+  strftime(b, sizeof(b), "%H:%M", &lt);
+  return String(b);
+}
+
+// One short request to the camera's web server. Returns the HTTP code (<= 0: no answer).
+int cameraRequest(const String &path) {
+  WiFiClient client;
+  HTTPClient http;
+  http.setTimeout(8000);
+  http.setConnectTimeout(3000);
+  http.setReuse(false);
+  if (!http.begin(client, "http://" + cfg.camHost + path)) return -1;
+  cameraAuth(http);
+  int code = http.GET();
+  http.end();
+  return code;
+}
+
+void noteCamFix(const String &what) {
+  String c = clockNow();
+  setText(lastCamFix, what + (c.length() ? " (" + c + ")" : ""));
+  Serial.println("[camfix] " + what);
+}
+
+void cameraLinkWatch() {
+  uint32_t now = millis();
+  if (camEverConnected && !camSeen) {
+    camSeen = true;
+    prefs.begin("yicam", false);
+    prefs.putBool("camSeen", true);
+    prefs.end();
+  }
+  if (mqttClients > 0) {
+    if (camFixStep == 1) noteCamFix("Camera reconnected after its MQTT client was restarted");
+    else if (camFixStep == 2) noteCamFix("Camera reconnected after a camera restart");
+    camDownSinceMs = 0;
+    camFixStep = 0;
+    return;
+  }
+  if (!camDownSinceMs) camDownSinceMs = now ? now : 1;
+  if (!cfg.camFix || !camSeen || !WiFi.isConnected() || (int32_t)(now - camNextTryMs) < 0) return;
+
+  if (camFixStep == 0) {
+    if (now - camDownSinceMs < CAMFIX_AFTER_MS) return;
+    int code = cameraRequest("/cgi-bin/service.sh?name=mqtt&action=stop");
+    if (code == 401) {
+      setError("camera recovery: the camera rejected the bridge's login; check the camera user and password");
+      camNextTryMs = now + 10 * CAMFIX_RETRY_MS;
+      return;
+    }
+    if (code != 200) {  // switched off or unreachable: nothing to fix from here
+      camNextTryMs = now + CAMFIX_RETRY_MS;
+      return;
+    }
+    delay(1500);
+    cameraRequest("/cgi-bin/service.sh?name=mqtt&action=start");
+    statCamFixes++;
+    camFixStep = 1;
+    camFixAtMs = millis();
+    noteCamFix("Camera not connected for " + String((now - camDownSinceMs) / 60000) +
+               " min: restarted its MQTT client");
+  } else if (camFixStep == 1) {
+    if (now - camFixAtMs < CAMFIX_REBOOT_AFTER_MS) return;
+    if (camRebootMs && now - camRebootMs < CAMFIX_REBOOT_GAP_MS) return;
+    int code = cameraRequest("/cgi-bin/reboot.sh");  // answers before it reboots
+    if (code != 200) {
+      camNextTryMs = now + CAMFIX_RETRY_MS;
+      return;
+    }
+    statCamFixes++;
+    camFixStep = 2;
+    camFixAtMs = camRebootMs = millis();
+    noteCamFix("Camera still not connected: restarted the camera");
+  } else if (now - camFixAtMs >= CAMFIX_REBOOT_GAP_MS) {
+    camFixStep = 0;  // still down 30 min after a reboot: start over
+    camDownSinceMs = now - CAMFIX_AFTER_MS;
+  }
+}
+
+// ---------------------------------------------------------------------------
 // Worker task: photos first (capture on time, then upload one at a time),
 // video clips when there's nothing else to do
 // ---------------------------------------------------------------------------
@@ -1394,6 +1529,7 @@ void workerTask(void *) {
     uint32_t nextInterval = (motionActive && shotsThisEvent < cfg.maxShots) ? cfg.intervalSec * 1000UL : remoteInterval;
     bool captureSoon = capturing && millis() - lastShotMs + 1500 >= nextInterval;
     if (!captureSoon && WiFi.isConnected()) {
+      cameraLinkWatch();  // cheap unless it has to act
       int slot = nextSlotToUpload();
       if (cfg.remoteOn && cfg.scriptUrl.length() && (int32_t)(millis() - nextPollMs) >= 0) {
         pollRemote();  // in this task: never at the same time as an upload
@@ -1568,6 +1704,8 @@ void runWiFiSetup(bool forcePortal) {
 
   // Secrets are never pre-filled; leave blank to keep the stored value.
   WiFiManagerParameter pHdr("<h3>YiCam bridge</h3><p>Leave secret fields blank to keep current values.</p>");
+  WiFiManagerParameter pName("camName", "Camera name (optional; 2-12 lowercase letters/digits, e.g. front; one per bridge)",
+                             cfg.camName.c_str(), 12);
   WiFiManagerParameter pCam("camHost", "Camera IP / host", cfg.camHost.c_str(), 64);
   WiFiManagerParameter pCamUser("camUser", "Camera web user (optional)", cfg.camUser.c_str(), 32);
   WiFiManagerParameter pCamPass("camPass", "Camera web password (secret)", "", 64, "type='password'");
@@ -1584,7 +1722,7 @@ void runWiFiSetup(bool forcePortal) {
   WiFiManagerParameter pDash("dashPass", "Dashboard password (secret, at least 12 characters)", "", 128,
                              "type='password' autocomplete='new-password'");
 
-  WiFiManagerParameter *params[] = {&pHdr, &pCam, &pCamUser, &pCamPass, &pRes,
+  WiFiManagerParameter *params[] = {&pHdr, &pName, &pCam, &pCamUser, &pCamPass, &pRes,
                                     &pUrl, &pToken, &pMUser, &pMPass, &pTopic,
                                     &pInt, &pMax, &pTz, &pOta, &pDash};
   for (auto *p : params) wm.addParameter(p);
@@ -1592,16 +1730,22 @@ void runWiFiSetup(bool forcePortal) {
   wm.setSaveConfigCallback([] { portalSaved = true; });
   wm.setSaveParamsCallback([] { portalSaved = true; });
   wm.setConfigPortalTimeout(600);
-  wm.setHostname(HOSTNAME);
+  wm.setHostname(hostName().c_str());
 
   String apPass = setupApPassword();
-  bool connected = forcePortal ? wm.startConfigPortal(SETUP_AP_NAME, apPass.c_str())
-                               : wm.autoConnect(SETUP_AP_NAME, apPass.c_str());
+  String ap = apName();
+  bool connected = forcePortal ? wm.startConfigPortal(ap.c_str(), apPass.c_str())
+                               : wm.autoConnect(ap.c_str(), apPass.c_str());
 
   if (portalSaved) {
     auto keepIfBlank = [](String &dst, const char *v) {
       if (v && strlen(v)) dst = v;
     };
+    String nm = pName.getValue();
+    nm.trim();
+    nm.toLowerCase();
+    if (validCamName(nm)) cfg.camName = nm;
+    else Serial.println("[setup] camera name not valid (2-12 lowercase letters/digits), not changed");
     cfg.camHost = pCam.getValue();
     cfg.camUser = pCamUser.getValue();
     keepIfBlank(cfg.camPass, pCamPass.getValue());
@@ -1678,6 +1822,12 @@ void handleStatus() {
   j += "\"now\":" + String((uint32_t)(synced ? now : 0)) + ",";
   j += "\"local_time\":\"" + String(localTime) + "\",";
   j += "\"camera\":\"" + jsonEscape(cfg.camHost) + "\",";
+  j += "\"cam_name\":\"" + cfg.camName + "\",";
+  j += "\"hostname\":\"" + hostName() + ".local\",";
+  j += "\"cam_fix_on\":" + String(cfg.camFix ? "true" : "false") + ",";
+  j += "\"cam_fix_last\":\"" + jsonEscape(getText(lastCamFix)) + "\",";
+  j += "\"cam_fixes\":" + String(statCamFixes) + ",";
+  j += "\"cam_down_s\":" + String(mqttClients > 0 || !camDownSinceMs ? 0 : (millis() - camDownSinceMs) / 1000) + ",";
   j += "\"script_configured\":" + String(cfg.scriptUrl.length() ? "true" : "false") + ",";
   j += "\"res\":\"" + jsonEscape(cfg.res) + "\",";
   j += "\"interval_s\":" + String(cfg.intervalSec) + ",";
@@ -1942,11 +2092,13 @@ void handleSettingsGet() {
   j += "\"videoCap\":" + String(cfg.videoCap) + ",";
   j += "\"remoteOn\":\"" + String(cfg.remoteOn ? "on" : "off") + "\",";
   j += "\"pollSec\":" + String(cfg.pollSec) + ",";
+  j += "\"camName\":\"" + cfg.camName + "\",";
+  j += "\"camFix\":\"" + String(cfg.camFix ? "on" : "off") + "\",";
   j += "\"wifi_ssid\":\"" + jsonEscape(WiFi.SSID()) + "\",";
   j += "\"wifi_rssi\":" + String(WiFi.RSSI()) + ",";
   j += "\"ip\":\"" + WiFi.localIP().toString() + "\",";
-  j += "\"hostname\":\"" + String(HOSTNAME) + ".local\",";
-  j += "\"ap_name\":\"" + String(SETUP_AP_NAME) + "\",";
+  j += "\"hostname\":\"" + hostName() + ".local\",";
+  j += "\"ap_name\":\"" + apName() + "\",";
   j += "\"ap_pass\":\"" + setupApPassword() + "\"}";
   web.sendHeader("Cache-Control", "no-store");
   web.send(200, "application/json", j);
@@ -1974,6 +2126,15 @@ void handleSettingsSave() {
   if (n.camHost.isEmpty()) return fieldError("camHost", "Enter the camera's IP address or host name.");
   n.camUser = val("camUser");
   if (web.arg("camPass").length()) n.camPass = web.arg("camPass");
+  if (web.hasArg("camName")) {  // older settings pages don't send it
+    n.camName = val("camName");
+    n.camName.toLowerCase();
+    if (!validCamName(n.camName))
+      return fieldError("camName", "Use 2 to 12 lowercase letters or digits, starting with a letter (or leave blank).");
+    String fix = val("camFix");
+    if (fix != "on" && fix != "off") return fieldError("camFix", "Choose on or off.");
+    n.camFix = fix == "on";
+  }
   n.res = val("res");
   if (n.res != "high" && n.res != "low") return fieldError("res", "Choose high or low.");
 
@@ -2134,7 +2295,11 @@ void setup() {
   loadConfig();
   loadSlots();
   loadVideos();
-  Serial.printf("[boot] setup network \"%s\", password %s\n", SETUP_AP_NAME, setupApPassword().c_str());
+  prefs.begin("yicam", true);
+  camSeen = prefs.getBool("camSeen", false);
+  prefs.end();
+  Serial.printf("[boot] camera \"%s\", network name %s.local\n", cfg.camName.c_str(), hostName().c_str());
+  Serial.printf("[boot] setup network \"%s\", password %s\n", apName().c_str(), setupApPassword().c_str());
 
   // Hold BOOT for ~2 s after reset to force the setup portal.
   bool forcePortal = false;
@@ -2150,7 +2315,7 @@ void setup() {
   digitalWrite(LED_PIN, LOW);
   if (forcePortal) Serial.println("[boot] BOOT held: opening setup portal");
 
-  WiFi.setHostname(HOSTNAME);
+  WiFi.setHostname(hostName().c_str());
   WifiSwitch ws = WS_NONE;
   if (forcePortal) clearPendingWifi();  // the portal replaces any pending change
   else ws = applyPendingWifi();
@@ -2163,7 +2328,7 @@ void setup() {
 
   configTzTime(cfg.tz.c_str(), "pool.ntp.org", "time.google.com");
 
-  ArduinoOTA.setHostname(HOSTNAME);
+  ArduinoOTA.setHostname(hostName().c_str());
   if (cfg.otaPass.length()) ArduinoOTA.setPassword(cfg.otaPass.c_str());
   ArduinoOTA.begin();
 
