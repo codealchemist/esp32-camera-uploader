@@ -29,7 +29,7 @@
 #include "root_certs.h"
 #include "web_ui.h"
 
-static const char *FW_VERSION = "0.9.0";
+static const char *FW_VERSION = "0.9.1";
 // Network names get the camera name appended (see hostName()), so several
 // bridges, one per camera, can share a network.
 static const char *HOSTNAME = "yicam-bridge";
@@ -987,8 +987,11 @@ void saveVideos() {  // caller holds videoMutex
   statVideoQueued = videoStore.count;
 }
 
-bool validClipPath(const String &p) {  // 2026Y11M15D02H/16M06S54.mp4
-  if (p.length() != 27) return false;
+// Two clip name formats, same folder:
+//   yi-hack-Allwinner: 2026Y11M15D02H/16M06S54.mp4 (minute, second, length)
+//   yi-hack-v5:        2026Y11M15D02H/16M06S.mp4
+bool validClipPath(const String &p) {
+  if (p.length() != 27 && p.length() != 25) return false;
   const char *s = p.c_str();
   return s[4] == 'Y' && s[7] == 'M' && s[10] == 'D' && s[13] == 'H' && s[14] == '/' &&
          s[17] == 'M' && s[20] == 'S' && p.endsWith(".mp4");
