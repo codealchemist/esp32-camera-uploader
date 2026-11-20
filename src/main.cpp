@@ -29,7 +29,7 @@
 #include "root_certs.h"
 #include "web_ui.h"
 
-static const char *FW_VERSION = "0.9.1";
+static const char *FW_VERSION = "0.9.2";
 // Network names get the camera name appended (see hostName()), so several
 // bridges, one per camera, can share a network.
 static const char *HOSTNAME = "yicam-bridge";
@@ -275,6 +275,7 @@ volatile time_t lastUploadT = 0;
 // (not a critical section) because assigning a String allocates.
 String lastError, lastUploaded;
 String lastCamFix;  // last camera recovery action (see cameraLinkWatch())
+const char *lastResetReason = "?";  // why the previous run ended (set in setup())
 SemaphoreHandle_t textMutex;
 
 void setText(String &dst, const String &v) {
@@ -1818,6 +1819,7 @@ void handleStatus() {
   j.reserve(1200);
   j += "{";
   j += "\"version\":\"" + String(FW_VERSION) + "\",";
+  j += "\"last_reset\":\"" + String(lastResetReason) + "\",";
   j += "\"ip\":\"" + WiFi.localIP().toString() + "\",";
   j += "\"rssi\":" + String(WiFi.RSSI()) + ",";
   j += "\"uptime_s\":" + String(millis() / 1000) + ",";
@@ -2288,7 +2290,8 @@ void setup() {
                                   "interrupt watchdog", "task watchdog", "other watchdog", "deep sleep",
                                   "brownout", "SDIO"};
   int rr = (int)esp_reset_reason();
-  Serial.printf("[boot] last reset: %s\n", rr >= 0 && rr <= 10 ? reasons[rr] : "?");
+  lastResetReason = rr >= 0 && rr <= 10 ? reasons[rr] : "?";
+  Serial.printf("[boot] last reset: %s\n", lastResetReason);
   pinMode(LED_PIN, OUTPUT);
   pinMode(BOOT_BUTTON_PIN, INPUT_PULLUP);
   textMutex = xSemaphoreCreateMutex();
