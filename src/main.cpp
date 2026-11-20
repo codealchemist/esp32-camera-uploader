@@ -29,7 +29,7 @@
 #include "root_certs.h"
 #include "web_ui.h"
 
-static const char *FW_VERSION = "0.9.2";
+static const char *FW_VERSION = "0.9.3";
 // Network names get the camera name appended (see hostName()), so several
 // bridges, one per camera, can share a network.
 static const char *HOSTNAME = "yicam-bridge";
@@ -957,7 +957,7 @@ bool uploadSlot(int i) {
 // ---------------------------------------------------------------------------
 static const int VIDEO_QUEUE_MAX = 60;
 struct VideoItem {
-  char path[32];  // e.g. 2026Y11M15D02H/16M06S54.mp4 (UTC folder)
+  char path[32];  // 2026Y11M15D02H/16M06S54.mp4 (Allwinner, UTC) or .../16M06S.mp4 (v5, local)
   uint8_t tries;
 };
 struct VideoStore {
@@ -1087,9 +1087,17 @@ long daysFromCivil(int y, unsigned m, unsigned d) {
   return era * 146097 + (long)doe - 719468;
 }
 
+// yi-hack-Allwinner names clip folders in UTC; yi-hack-v5 (the short name
+// format) uses the camera's local time, read here in the bridge's time zone.
 time_t clipTime(const String &p) {
   int y = p.substring(0, 4).toInt(), mo = p.substring(5, 7).toInt(), d = p.substring(8, 10).toInt();
   int h = p.substring(11, 13).toInt(), mi = p.substring(15, 17).toInt(), s = p.substring(18, 20).toInt();
+  if (p.length() == 25) {
+    struct tm t = {};
+    t.tm_year = y - 1900; t.tm_mon = mo - 1; t.tm_mday = d;
+    t.tm_hour = h; t.tm_min = mi; t.tm_sec = s; t.tm_isdst = -1;
+    return mktime(&t);
+  }
   return (time_t)(daysFromCivil(y, mo, d) * 86400L + h * 3600L + mi * 60L + s);
 }
 
