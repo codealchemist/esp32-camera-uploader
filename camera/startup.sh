@@ -1,5 +1,8 @@
 #!/bin/sh
-# yi-hack-v5 runs /tmp/sd/yi-hack-v5/startup.sh at the end of its boot.
+# yi-hack runs startup.sh from the SD card at the end of its boot:
+#   yi-hack-v5:        /tmp/sd/yi-hack-v5/startup.sh
+#   yi-hack-Allwinner: /tmp/sd/yi-hack/startup.sh
 # Start the Drive uploader in the background, a little later, once the camera's
 # own programs and the network are up.
-( sleep 60; /tmp/sd/yi-hack-v5/script/drive_upload.sh ) > /dev/null 2>&1 &
+D=$(dirname "$0")
+( sleep 60; "$D/script/drive_upload.sh" ) > /dev/null 2>&1 &

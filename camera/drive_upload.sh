@@ -1,35 +1,58 @@
 #!/bin/sh
-# drive_upload.sh: runs on the camera (yi-hack-v5) and uploads its motion clips,
-# plus one photo when motion starts, straight to Google Drive through the YiCam
-# Apps Script. No bridge involved.
+# drive_upload.sh: runs on the camera and uploads its motion clips, plus one
+# photo when motion starts, straight to Google Drive through the YiCam Apps
+# Script. No bridge involved. Works on yi-hack-v5 and yi-hack-Allwinner.
 #
-# Files on the SD card:
-#   yi-hack-v5/script/drive_upload.sh   this script (started by yi-hack-v5/startup.sh)
-#   yi-hack-v5/etc/drive_upload.conf    SCRIPT_URL, TOKEN, CAM_NAME, MOTION_HEX (secrets)
-#   yi-hack-v5/etc/drive_upload.last    last clip uploaded, e.g. 2026Y12M01D17H/16M00S
-#   yi-hack-v5/etc/ssl/cacert.pem       CA bundle (the camera's own lacks Google's roots)
+# Files on the SD card, in $P = /tmp/sd/yi-hack-v5 (v5) or /tmp/sd/yi-hack (Allwinner):
+#   startup.sh                 starts this script at boot (yi-hack runs it)
+#   script/drive_upload.sh     this script
+#   etc/drive_upload.conf      SCRIPT_URL, TOKEN, CAM_NAME, LOCAL_TZ, MOTION_HEX (secrets)
+#   etc/drive_upload.last      last clip uploaded, e.g. 2026Y12M01D17H/16M00S
+#   etc/ssl/cacert.pem         CA bundle (the cameras' own lack Google's roots)
+#   bin/curl                   Allwinner only: static curl (yi-hack-Allwinner has none)
 # Log: /tmp/drive_upload.log (RAM, last 200 lines)
 #
 # The card is the queue: clips are uploaded oldest first, and the "last" mark only
 # moves after Drive confirms a clip, so after a restart or an outage the script
-# continues where it stopped. yi-hack-v5 names hour folders in local time.
+# continues where it stopped.
+#
+# The two hacks differ:
+#   yi-hack-v5:        hour folders in local time, clips MMmSSs.mp4
+#   yi-hack-Allwinner: hour folders in UTC, clips MMmSSsLL.mp4 (LL = length)
 
-P=/tmp/sd/yi-hack-v5
 REC=/tmp/sd/record
-CONF=$P/etc/drive_upload.conf
-LAST=$P/etc/drive_upload.last
 LOG=/tmp/drive_upload.log
 PASS_EVERY=20        # seconds between looks at the record folder
 MAX_TRIES=5          # a clip that fails this many passes in a row is skipped
 SNAP_GAP=60          # at most one motion photo per this many seconds
 
+if [ -d /tmp/sd/yi-hack-v5 ]; then
+  P=/tmp/sd/yi-hack-v5
+  HACK=$P
+  export LD_LIBRARY_PATH=$P/lib:/home/lib
+  MODEL=$(cat /home/app/.camver)
+  CLIP_GLOB='[0-9][0-9]M[0-9][0-9]S.mp4'
+  CLIP_UTC=0
+else
+  P=/tmp/sd/yi-hack
+  HACK=/home/yi-hack
+  export LD_LIBRARY_PATH=$HACK/lib
+  MODEL=$(cat $HACK/model_suffix)
+  CLIP_GLOB='[0-9][0-9]M[0-9][0-9]S[0-9][0-9].mp4'
+  CLIP_UTC=1
+fi
+CONF=$P/etc/drive_upload.conf
+LAST=$P/etc/drive_upload.last
+
 [ -f "$CONF" ] || exit 1
 . "$CONF"
 [ -n "$SCRIPT_URL" ] && [ -n "$TOKEN" ] && [ -n "$CAM_NAME" ] || exit 1
+# Drive names and day folders use local time; yi-hack-Allwinner runs its startup
+# script with TZ unset, so set it here (POSIX form, e.g. <-03>3).
+export TZ="${LOCAL_TZ:-UTC0}"
 
-export LD_LIBRARY_PATH=$P/lib:/home/lib
 CURL="$P/bin/curl --cacert $P/etc/ssl/cacert.pem -sS --connect-timeout 20 --retry 3 --retry-all-errors --retry-delay 5"
-JQ=$P/bin/jq
+JQ=$HACK/bin/jq
 
 log() {
   echo "$(date '+%m-%d %H:%M:%S') [$1] $2" >> $LOG
@@ -90,8 +113,21 @@ report() {  # $1 id, $2 name, $3 photo|video: timeline, latest photo, email aler
 # --- Clips -----------------------------------------------------------------
 # Clip keys: 2026Y12M01D17H/16M00S (hour folder / minute-second), oldest first.
 clips_after() {
-  ( cd $REC 2>/dev/null && find . -mindepth 2 -maxdepth 2 -name '[0-9][0-9]M[0-9][0-9]S.mp4' ) |
+  ( cd $REC 2>/dev/null && find . -mindepth 2 -maxdepth 2 -name "$CLIP_GLOB" ) |
     sed 's|^\./||; s|\.mp4$||' | sort | awk -v c="$1" '$0 > c'
+}
+
+# Sets day (yyyy-MM-dd) and name (yyyyMMdd-HHmmss-CAM.mp4) in local time.
+clip_names() {
+  k=$1
+  if [ $CLIP_UTC = 1 ]; then
+    t=$(date -u -d "${k:0:4}-${k:5:2}-${k:8:2} ${k:11:2}:${k:15:2}:${k:18:2}" +%s)
+    day=$(date -d "@$t" +%Y-%m-%d)
+    name="$(date -d "@$t" +%Y%m%d-%H%M%S)-$CAM_NAME.mp4"
+  else
+    day="${k:0:4}-${k:5:2}-${k:8:2}"
+    name="${k:0:4}${k:5:2}${k:8:2}-${k:11:2}${k:15:2}${k:18:2}-$CAM_NAME.mp4"
+  fi
 }
 
 FAIL_KEY=""; FAIL_N=0; FAILED=""
@@ -102,8 +138,7 @@ clip_pass() {
   # cached token and folder survive between passes.
   while read -r k; do
     token clip || break
-    day="${k:0:4}-${k:5:2}-${k:8:2}"
-    name="${k:0:4}${k:5:2}${k:8:2}-${k:11:2}${k:15:2}${k:18:2}-$CAM_NAME.mp4"
+    clip_names "$k"
     if ! folder "$day"; then
       log clip "no Drive folder for $day"
       break
@@ -144,7 +179,7 @@ motion_watch() {
   [ -n "$MOTION_HEX" ] || return
   last_snap=0
   # ipc_read prints the messages on stderr.
-  $P/bin/ipc_read -n 2 -d 2>&1 | while read -r line; do
+  $HACK/bin/ipc_read -n 2 -d 2>&1 | while read -r line; do
     case "$line" in
       "$MOTION_HEX"*) ;;
       *) continue ;;
@@ -156,7 +191,7 @@ motion_watch() {
     # motion message is read on time even while the camera's uplink is busy.
     stamp=$(date +%Y%m%d-%H%M%S)
     jpg=/tmp/drive_upload-$stamp.jpg
-    $P/bin/imggrabber -m "$(cat /home/app/.camver)" -r high -w > $jpg 2>/dev/null
+    $HACK/bin/imggrabber -m "$MODEL" -r high -w > $jpg 2>/dev/null
     photo_upload "$jpg" "$stamp-01-$CAM_NAME.jpg" "$(date +%Y-%m-%d)" &
   done
 }
