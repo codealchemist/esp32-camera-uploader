@@ -152,17 +152,23 @@ motion_watch() {
     now=$(date +%s)
     [ $((now - last_snap)) -ge $SNAP_GAP ] || continue
     last_snap=$now
+    # Grab the photo right away; upload it in the background so the next
+    # motion message is read on time even while the camera's uplink is busy.
     stamp=$(date +%Y%m%d-%H%M%S)
-    $P/bin/imggrabber -m "$(cat /home/app/.camver)" -r high -w > /tmp/drive_upload.jpg 2>/dev/null
-    name="$stamp-01-$CAM_NAME.jpg"
-    if token photo && folder "$(date +%Y-%m-%d)" && upload /tmp/drive_upload.jpg "$name" image/jpeg; then
-      report "$FILE_ID" "$name" photo
-      log photo "uploaded $name"
-    else
-      log photo "upload of $name failed"
-    fi
-    rm -f /tmp/drive_upload.jpg
+    jpg=/tmp/drive_upload-$stamp.jpg
+    $P/bin/imggrabber -m "$(cat /home/app/.camver)" -r high -w > $jpg 2>/dev/null
+    photo_upload "$jpg" "$stamp-01-$CAM_NAME.jpg" "$(date +%Y-%m-%d)" &
   done
+}
+
+photo_upload() {  # $1 file, $2 Drive name, $3 day
+  if token photo && folder "$3" && upload "$1" "$2" image/jpeg; then
+    report "$FILE_ID" "$2" photo
+    log photo "uploaded $2"
+  else
+    log photo "upload of $2 failed"
+  fi
+  rm -f "$1"
 }
 
 # --- Main --------------------------------------------------------------------
