@@ -71,7 +71,13 @@ background:linear-gradient(#0000,#000c);transition:opacity .25s}
 .stage:fullscreen{aspect-ratio:auto}
 .meta{display:flex;align-items:center;gap:10px;padding:11px 14px}
 .meta div{flex:1;min-width:0}
-.meta b{display:block;font-size:15px}
+.meta b{display:flex;align-items:center;gap:4px;font-size:15px;min-width:0}
+.meta b span{color:var(--tx);font-size:15px;overflow:hidden;text-overflow:ellipsis}
+.meta .ren{flex:none;padding:3px;border:0;background:none;color:var(--mu);opacity:.7;border-radius:6px}
+.meta .ren:hover{opacity:1;background:#ffffff12}
+.meta .ren svg{width:14px;height:14px}
+.meta input{font:inherit;font-weight:600;font-size:15px;width:100%;max-width:240px;padding:3px 7px;border-radius:7px;
+border:1px solid var(--ac);background:#0b0d11;color:var(--tx);outline:none}
 .meta span{display:block;color:var(--mu);font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .meta button{display:flex;align-items:center;gap:6px;padding:7px 11px;font-size:13px;border-radius:99px}
 .meta button svg{width:16px;height:16px}
@@ -171,6 +177,7 @@ const ICON = {
   fs: '<svg viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg>',
   fsx: '<svg viewBox="0 0 24 24"><path d="M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5"/></svg>',
   tl: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></svg>',
+  edit: '<svg viewBox="0 0 24 24"><path d="M4 20h4L19 9l-4-4L4 16z"/><path d="m13.5 6.5 4 4"/></svg>',
 };
 
 function ago(ms) {
@@ -291,12 +298,15 @@ function buildCard(c) {
   bar.append(bStop, bMute, sp, seg, bShot, bPip, bFs);
   stage.append(img, video, shade, name, info, play, spin, msg, bar);
   const meta = el('div', 'meta');
-  const txt = el('div'); const tb = el('b'); tb.textContent = c.name; const ts = el('span'); txt.append(tb, ts);
+  const txt = el('div'); const tb = el('b'); const tn = el('span'); tn.textContent = c.name;
+  const bRen = el('button', 'ren', ICON.edit); bRen.title = 'Rename'; bRen.setAttribute('aria-label', 'Rename ' + c.name);
+  tb.append(tn, bRen);
+  const ts = el('span'); txt.append(tb, ts);
   const bTl = el('button', '', ICON.tl + '<span>Timeline</span>'); bTl.title = c.name + ' timeline';
   meta.append(txt, bTl);
   root.append(stage, meta);
   $('grid').appendChild(root);
-  const k = CARD[c.id] = { root, stage, img, video, name, info, play, spin, msg, bar, bStop, bMute, seg, bShot, bPip, bFs, sub: ts, photoId: null };
+  const k = CARD[c.id] = { tb, tn, bRen, root, stage, img, video, name, info, play, spin, msg, bar, bStop, bMute, seg, bShot, bPip, bFs, sub: ts, photoId: null };
 
   play.onclick = e => { e.stopPropagation(); startLive(c.id); };
   img.onclick = () => { if (!LIVE[c.id] && !play.disabled) startLive(c.id); };
@@ -317,6 +327,7 @@ function buildCard(c) {
   };
   bFs.onclick = e => { e.stopPropagation(); toggleFullscreen(c.id); };
   video.ondblclick = () => toggleFullscreen(c.id);
+  bRen.onclick = () => renameCam(c.id);
   bTl.onclick = () => { TLCAM = c.id; store.set('tlcam', TLCAM); showView('tl'); startTimeline(); };
   // Controls hide after a few seconds of no pointer activity while live.
   const wake = () => {
@@ -346,6 +357,7 @@ function updateCard(cid) {
     const s = Math.floor((Date.now() - S.since) / 1000);
     k.name.innerHTML = '<span class="rec"></span>LIVE ' + Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0');
   } else k.name.textContent = c.name;
+  if (!k.editing && k.tn.textContent !== c.name) { k.tn.textContent = c.name; k.bRen.setAttribute('aria-label', 'Rename ' + c.name); }
   // Center/bottom message.
   let m = '';
   if (live && !playing) m = S.note || 'Connecting…';
@@ -379,6 +391,33 @@ function updateCard(cid) {
   }
   // Poster: the newest photo (unless a fresher frame from live view is showing).
   if (c.photo && c.photo.id !== k.photoId && (!k.framePoster || nameDate(c.photo.name) > k.framePoster)) loadPoster(cid, c.photo);
+}
+// Rename in place: Enter or leaving the field saves, Escape cancels.
+function renameCam(cid) {
+  const k = CARD[cid], c = CAMS.filter(x => x.id === cid)[0];
+  if (!c || k.editing) return;
+  k.editing = true;
+  const inp = el('input'); inp.value = c.name; inp.maxLength = 30; inp.setAttribute('aria-label', 'Camera name');
+  k.tb.replaceChildren(inp); inp.focus(); inp.select();
+  let done = false;
+  const finish = async save => {
+    if (done) return; done = true;
+    const name = inp.value.replace(/\s+/g, ' ').trim();
+    k.tb.replaceChildren(k.tn, k.bRen); k.editing = false;
+    if (!save || !name || name === c.name) return;
+    const old = c.name;
+    c.name = name; k.tn.textContent = name; updateCard(cid); renderTlCams();
+    try {
+      const r = await run('ui_rename_camera', cid, name);
+      c.name = r.name; err('');
+    } catch (e) {
+      c.name = old; err('Could not rename the camera: ' + (e.message || e));
+    }
+    k.tn.textContent = c.name; updateCard(cid); renderTlCams();
+    if (TL) renderTimeline();
+  };
+  inp.onkeydown = e => { if (e.key === 'Enter') finish(true); else if (e.key === 'Escape') finish(false); };
+  inp.onblur = () => finish(true);
 }
 function localName(d) {  // a Date back to the yyyyMMdd-HHmmss form nameTime() reads
   const p = n => String(n).padStart(2, '0');
@@ -641,7 +680,8 @@ async function loadTimeline(d, quiet) {
 function renderTimeline() {
   const box = $('tl'); box.textContent = '';
   if (!TL.events.length) {
-    box.innerHTML = '<div class="empty">Nothing saved this day' + (TLCAM ? ' by ' + camName(TLCAM) : '') + '.</div>';
+    const m = el('div', 'empty'); m.textContent = 'Nothing saved this day' + (TLCAM ? ' by ' + camName(TLCAM) : '') + '.';
+    box.appendChild(m);
     return;
   }
   const want = [], all = !TLCAM;

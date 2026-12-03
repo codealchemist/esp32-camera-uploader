@@ -158,7 +158,7 @@ function handleSaved_(body) {
  * Opened by you (deployment "Only myself", signed in): the control page.
  * Anyone else, e.g. the bridge's own deployment opened anonymously: a health check.
  */
-const CODE_VERSION = '0.12.0';
+const CODE_VERSION = '0.13.0';
 
 function doGet(e) {
   // ?diag=1: why the control page does or doesn't open. Only yes/no answers,
@@ -484,6 +484,28 @@ function cameras_() {
     }
   } catch (err) {}
   return DEFAULT_CAMERAS;
+}
+
+/**
+ * Renames a camera (display name only: its id, file tag and live streams
+ * stay). The list is saved whole in the CAMERAS property.
+ */
+function ui_rename_camera(id, name) {
+  requireOwner_();
+  name = String(name || '').replace(/[\u0000-\u001f\u007f<>]/g, '').replace(/\s+/g, ' ').trim().slice(0, 30);
+  if (!name) throw new Error('The name is empty');
+  const lock = LockService.getScriptLock();
+  lock.waitLock(10000);
+  try {
+    const cams = cameras_().map(c => Object.assign({}, c));
+    const c = cams.filter(x => x.id === String(id))[0];
+    if (!c) throw new Error('Unknown camera');
+    c.name = name;
+    PropertiesService.getScriptProperties().setProperty('CAMERAS', JSON.stringify(cams));
+    return { id: c.id, name: c.name };
+  } finally {
+    lock.releaseLock();
+  }
 }
 
 function cameraById_(id) {
