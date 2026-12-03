@@ -70,6 +70,17 @@ background:linear-gradient(#0000,#000c);transition:opacity .25s}
 .stage.max{position:fixed;inset:0;z-index:20;aspect-ratio:auto;border-radius:0}
 .stage:fullscreen{aspect-ratio:auto}
 .meta{display:flex;align-items:center;gap:10px;padding:11px 14px}
+/* Motion alert: what a camera saved since it was last dismissed */
+.alert{display:flex;align-items:center;gap:8px;padding:8px 10px 8px 14px;background:#f5a5241a;border-bottom:1px solid #f5a52433;
+color:#ffd08a;font-size:13px;cursor:pointer}
+.alert .rec{flex:none;width:8px;height:8px;border-radius:50%;background:var(--wa);animation:bl 1.4s infinite}
+.alert span{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.alert b{color:#ffe2b5}
+.alert button{flex:none;padding:5px 10px;font-size:12px;border-radius:99px;border-color:#f5a52466;background:#f5a52422;color:#ffe2b5}
+.alert button.x{padding:5px 8px;background:none;border-color:transparent;color:#ffd08a}
+.tabs button.alerted::after{content:"";display:inline-block;width:7px;height:7px;margin-left:6px;border-radius:50%;background:var(--wa);vertical-align:1px}
+.ev.new{margin:0 -10px;padding-left:10px;padding-right:10px;border-left:3px solid var(--wa);background:#f5a5240d;border-radius:4px}
+.ev.new .evh b::after{content:"new";margin-left:8px;font-size:11px;font-weight:700;padding:2px 7px;border-radius:99px;background:#f5a52433;color:#ffd08a}
 .meta div{flex:1;min-width:0}
 .meta b{display:flex;align-items:center;gap:4px;font-size:15px;min-width:0}
 .meta b span{color:var(--tx);font-size:15px;overflow:hidden;text-overflow:ellipsis}
@@ -131,7 +142,7 @@ background:#0008;border-color:#ffffff33;font-size:22px;line-height:1;z-index:1}
 <body><main>
 <header>
  <h1>YiCam</h1>
- <nav class="tabs"><button data-view="cams" class="sel">Cameras</button><button data-view="tl">Timeline</button></nav>
+ <nav class="tabs"><button data-view="cams" class="sel" id="tabCams">Cameras</button><button data-view="tl">Timeline</button></nav>
  <span class="pill" id="pill" role="button" tabindex="0"><span class="dot"></span><span id="pillT">…</span><span id="pillD"></span></span>
 </header>
 <div class="err" id="err"></div>
@@ -247,6 +258,7 @@ async function refreshCams() {
     CAMS = r.cams;
     renderPill();
     renderCams();
+    markTab();
     err('');
   } catch (e) { err('Could not load the cameras: ' + (e.message || e)); }
 }
@@ -304,9 +316,17 @@ function buildCard(c) {
   const ts = el('span'); txt.append(tb, ts);
   const bTl = el('button', '', ICON.tl + '<span>Timeline</span>'); bTl.title = c.name + ' timeline';
   meta.append(txt, bTl);
-  root.append(stage, meta);
+  const alert = el('div', 'alert'); alert.hidden = true; alert.setAttribute('role', 'button');
+  alert.title = 'Tap to dismiss';
+  const aDot = el('i', 'rec'); const aTxt = el('span');
+  const bRev = el('button', '', 'Review'); bRev.title = 'Open these events in the timeline';
+  const bX = el('button', 'x', '✕'); bX.title = 'Dismiss'; bX.setAttribute('aria-label', 'Dismiss motion alert');
+  alert.append(aDot, aTxt, bRev, bX);
+  alert.onclick = () => dismissMotion(c.id);
+  bRev.onclick = e => { e.stopPropagation(); reviewMotion(c.id); };
+  root.append(stage, alert, meta);
   $('grid').appendChild(root);
-  const k = CARD[c.id] = { tb, tn, bRen, root, stage, img, video, name, info, play, spin, msg, bar, bStop, bMute, seg, bShot, bPip, bFs, sub: ts, photoId: null };
+  const k = CARD[c.id] = { alert, aTxt, tb, tn, bRen, root, stage, img, video, name, info, play, spin, msg, bar, bStop, bMute, seg, bShot, bPip, bFs, sub: ts, photoId: null };
 
   play.onclick = e => { e.stopPropagation(); startLive(c.id); };
   img.onclick = () => { if (!LIVE[c.id] && !play.disabled) startLive(c.id); };
@@ -389,6 +409,18 @@ function updateCard(cid) {
     const t = [c.photo && nameDate(c.photo.name), c.clip && nameDate(c.clip.name)].filter(Boolean).sort((a, b) => b - a)[0];
     k.sub.textContent = t ? 'Last motion ' + nameTime(localName(t)) + ' · ' + ago(Date.now() + NOW_SKEW - t) : 'No motion saved yet';
   }
+  // Motion alert.
+  const mo = c.motion;
+  k.alert.hidden = !mo;
+  if (mo) {
+    const n = mo.events + (mo.more ? '+' : '');
+    const first = keyDate(mo.first), last = keyDate(mo.last);
+    k.aTxt.textContent = '';
+    const b = el('b'); b.textContent = 'Motion'; k.aTxt.append(b);
+    k.aTxt.append(' · ' + n + ' event' + (mo.events > 1 || mo.more ? 's' : '') + (mo.more ? '' : ' since ' + nameTime(mo.first).replace(/:\d\d$/, '')) +
+                  ' · latest ' + ago(Date.now() + NOW_SKEW - last));
+    k.alert.title = 'Saved ' + nameTime(mo.first) + ' to ' + nameTime(mo.last) + '. Tap to dismiss.';
+  }
   // Poster: the newest photo (unless a fresher frame from live view is showing).
   if (c.photo && c.photo.id !== k.photoId && (!k.framePoster || nameDate(c.photo.name) > k.framePoster)) loadPoster(cid, c.photo);
 }
@@ -419,6 +451,31 @@ function renameCam(cid) {
   inp.onkeydown = e => { if (e.key === 'Enter') finish(true); else if (e.key === 'Escape') finish(false); };
   inp.onblur = () => finish(true);
 }
+function keyDate(k) { return nameDate(k); }
+// Dismiss up to the newest file this alert showed: anything newer alerts again.
+async function dismissMotion(cid) {
+  const c = CAMS.filter(x => x.id === cid)[0];
+  if (!c || !c.motion) return;
+  const m = c.motion;
+  c.motion = null; updateCard(cid); markTab();
+  try { await run('ui_dismiss_motion', cid, m.last); }
+  catch (e) { if (!c.motion) c.motion = m; updateCard(cid); markTab(); err('Could not dismiss the alert: ' + (e.message || e)); }
+}
+// Open the camera's timeline on the day of the first unseen event, new events marked.
+async function reviewMotion(cid) {
+  const c = CAMS.filter(x => x.id === cid)[0];
+  if (!c || !c.motion) return;
+  const m = c.motion;
+  REVIEW = { cam: cid, from: m.first, to: m.last };
+  dismissMotion(cid);
+  TLCAM = cid; store.set('tlcam', TLCAM);
+  const day = m.first.slice(0, 4) + '-' + m.first.slice(4, 6) + '-' + m.first.slice(6, 8);
+  showView('tl');
+  if (!DAYMAP[day]) await refreshDays();
+  renderTlCams();
+  if (DAYMAP[day] || DAYS[0]) loadTimeline(DAYMAP[day] || DAYS[0]);
+}
+function markTab() { $('tabCams').classList.toggle('alerted', CAMS.some(c => c.motion)); }
 function localName(d) {  // a Date back to the yyyyMMdd-HHmmss form nameTime() reads
   const p = n => String(n).padStart(2, '0');
   return d.getFullYear() + p(d.getMonth() + 1) + p(d.getDate()) + '-' + p(d.getHours()) + p(d.getMinutes()) + p(d.getSeconds());
@@ -594,6 +651,7 @@ window.addEventListener('pagehide', () => Object.keys(LIVE).forEach(cid => stopL
 // --- Timeline --------------------------------------------------------------------
 let DAYS = [], DAY = null, TL = null, TL_LOADED = false, thumbsAsked = new Set();
 let TLCAM = store.get('tlcam', '');
+let REVIEW = null;  // events to mark as new after Review: {cam, from, to}
 let DAYMAP = {}, calMonth = null;
 function camName(id) { const c = CAMS.filter(x => x.id === id)[0]; return c ? c.name : id; }
 function camShort(id) { const m = /(\d+)$/.exec(id || ''); return m ? m[1] : (id || '').slice(0, 2); }
@@ -685,8 +743,15 @@ function renderTimeline() {
     return;
   }
   const want = [], all = !TLCAM;
+  let firstNew = null;
+  const isNew = it => {
+    if (!REVIEW || (it.cam && it.cam !== REVIEW.cam)) return false;
+    const k = (/^(\d{8}-\d{6})/.exec(it.name || '') || [])[1] || '';
+    return k >= REVIEW.from && k <= REVIEW.to;
+  };
   for (const ev of TL.events) {
     const e = el('div', 'ev');
+    if (ev.photos.some(isNew) || ev.videos.some(isNew)) { e.classList.add('new'); if (!firstNew) firstNew = e; }
     const h = el('div', 'evh');
     const t = el('b'); t.textContent = ev.start === ev.end ? ev.start : ev.start + '–' + ev.end;
     if (all) (ev.cams || []).forEach(id => { const g = el('span', 'tag c'); g.textContent = camName(id); t.appendChild(g); });
@@ -727,6 +792,7 @@ function renderTimeline() {
     box.appendChild(e);
   }
   loadThumbs(want.filter(id => !thumbsAsked.has(id)));
+  if (firstNew && REVIEW && !REVIEW.scrolled) { REVIEW.scrolled = true; firstNew.scrollIntoView({ block: 'center' }); }
 }
 const THUMBS = {};
 async function loadThumbs(ids) {

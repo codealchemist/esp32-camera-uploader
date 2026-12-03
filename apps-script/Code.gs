@@ -158,7 +158,7 @@ function handleSaved_(body) {
  * Opened by you (deployment "Only myself", signed in): the control page.
  * Anyone else, e.g. the bridge's own deployment opened anonymously: a health check.
  */
-const CODE_VERSION = '0.13.0';
+const CODE_VERSION = '0.14.0';
 
 function doGet(e) {
   // ?diag=1: why the control page does or doesn't open. Only yes/no answers,
@@ -529,33 +529,99 @@ function ui_cameras() {
   const cache = CacheService.getScriptCache();
   cache.put('RTC_WANT', String(Date.now()), 600);
   const cams = cameras_();
-  let latest = JSON.parse(cache.get('CAM_LATEST') || 'null');
+  let latest = JSON.parse(cache.get('CAM_LATEST2') || 'null');
   if (!latest) {
-    latest = {};
+    latest = { cams: {}, full: false, oldest: '' };
     try {
       const res = Drive.Files.list({
         q: "(mimeType = 'image/jpeg' or mimeType = 'video/mp4') and trashed = false",
-        orderBy: 'createdTime desc', fields: 'files(id, name, mimeType)', pageSize: 150,
+        orderBy: 'createdTime desc', fields: 'files(id, name, mimeType)', pageSize: MOTION_SCAN,
       });
-      (res.files || []).forEach(f => {
+      const files = res.files || [];
+      latest.full = files.length >= MOTION_SCAN;
+      files.forEach(f => {
+        const key = motionKey_(f.name);
+        if (key && (!latest.oldest || key < latest.oldest)) latest.oldest = key;
         if (/-l\.jpe?g$/i.test(f.name)) return;
         const c = cameraOfFile_(f.name);
         if (!c) return;
         const k = /^video\//.test(f.mimeType) ? 'clip' : 'photo';
-        const e = latest[c.id] = latest[c.id] || {};
+        const e = latest.cams[c.id] = latest.cams[c.id] || { keys: [] };
         if (!e[k] || f.name > e[k].name) e[k] = { id: f.id, name: f.name };
+        if (key && e.keys.length < 100) e.keys.push(key);
       });
     } catch (err) {
       console.error('camera latest lookup: ' + err);
     }
-    cache.put('CAM_LATEST', JSON.stringify(latest), 20);
+    cache.put('CAM_LATEST2', JSON.stringify(latest), 20);
   }
+  const seen = motionSeen_();
   return {
     now: Date.now(),
     gw: rtcGateway_(),
-    cams: cams.map(c => ({ id: c.id, name: c.name, photo: (latest[c.id] || {}).photo || null,
-                           clip: (latest[c.id] || {}).clip || null })),
+    cams: cams.map(c => {
+      const e = latest.cams[c.id] || { keys: [] };
+      return { id: c.id, name: c.name, photo: e.photo || null, clip: e.clip || null,
+               motion: unseenMotion_(e.keys, seen[c.id] || '', latest) };
+    }),
   };
+}
+
+/*
+ * Motion alerts on the control page: whatever a camera saved after the point
+ * the owner last dismissed (MOTION_SEEN, per camera, as yyyyMMdd-HHmmss from
+ * the file names). Independent of the email cooldown. Read from the newest
+ * MOTION_SCAN files, so a very long absence shows as "at least N".
+ */
+const MOTION_SCAN = 150;
+const MOTION_KEY_RE = /^\d{8}-\d{6}$/;
+
+function motionKey_(name) {
+  const m = /^(\d{8}-\d{6})-/.exec(name || '');
+  return m ? m[1] : '';
+}
+
+function motionSeen_() {
+  try {
+    return JSON.parse(PropertiesService.getScriptProperties().getProperty('MOTION_SEEN') || '{}') || {};
+  } catch (err) {
+    return {};
+  }
+}
+
+function keyTime_(k) {  // only differences are used, so the time zone doesn't matter
+  return Date.UTC(+k.slice(0, 4), +k.slice(4, 6) - 1, +k.slice(6, 8), +k.slice(9, 11), +k.slice(11, 13), +k.slice(13, 15));
+}
+
+function unseenMotion_(keys, seen, scan) {
+  const ks = keys.filter(k => k > seen).sort();
+  if (!ks.length) return null;
+  let events = 0, prev = 0;
+  for (const k of ks) {
+    const t = keyTime_(k);
+    if (!events || t - prev > 2 * 60 * 1000) events++;
+    prev = t;
+  }
+  return { files: ks.length, events: events, first: ks[0], last: ks[ks.length - 1],
+           more: !!(scan.full && seen < scan.oldest) };
+}
+
+/** Dismisses a camera's motion alert up to the given file time (never moves back). */
+function ui_dismiss_motion(id, upTo) {
+  requireOwner_();
+  const c = cameraById_(id);
+  upTo = String(upTo || '');
+  if (!MOTION_KEY_RE.test(upTo)) throw new Error('Bad time');
+  const lock = LockService.getScriptLock();
+  lock.waitLock(10000);
+  try {
+    const seen = motionSeen_();
+    if (!seen[c.id] || upTo > seen[c.id]) seen[c.id] = upTo;
+    PropertiesService.getScriptProperties().setProperty('MOTION_SEEN', JSON.stringify(seen));
+    return seen[c.id];
+  } finally {
+    lock.releaseLock();
+  }
 }
 
 /**
