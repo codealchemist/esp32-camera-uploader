@@ -107,7 +107,7 @@ position:relative}
 </style>
 </head>
 <body><main>
-<header><h1>YiCam</h1><span class="pill" id="pill"><span class="dot"></span><span id="pillT">connecting…</span></span></header>
+<header><h1>YiCam</h1><span class="pill" id="pill"><span class="dot"></span><span id="pillT">gateway…</span></span></header>
 
 <section class="card rtc" id="rtcCard">
  <h2>Live video</h2>
@@ -116,18 +116,11 @@ position:relative}
 </section>
 
 <section class="card">
+ <h2>Latest photo</h2>
  <a class="latest" id="latest" href="#"><img id="latestImg" alt="Latest photo">
   <div class="lload" id="lload"><i class="spin"></i><span id="lloadT">Starting live view…</span></div>
   <div class="tbar" id="tbar"><i></i></div></a>
  <div class="cap"><span id="latestCap"></span><span id="latestStat"></span></div>
- <div class="lctl"><button id="liveBtn">⏸ Pause</button><small>every</small><div class="every" id="every"></div></div>
- <div class="state" id="state"><div class="big"><i></i></div><div><b id="stT">–</b><span id="stS"></span></div></div>
- <div class="btns">
-  <button class="pri" data-k="snap">Take<br>snapshot</button>
-  <button data-k="b30">Capture<br>30 s</button>
-  <button data-k="b60">Capture<br>1 min</button>
- </div>
- <div class="cmds" id="cmds"></div>
  <div class="err" id="err"></div>
 </section>
 
@@ -163,67 +156,25 @@ function err(m) { const e = $('err'); e.textContent = m || ''; e.style.display =
 
 function renderState(s) {
   ST = s;
-  const b = s.bridge, st = b && b.status || {};
-  const pollMs = (st.poll_s || 30) * 1000;
-  const online = b && s.now - b.seen < Math.max(90000, 3 * pollMs);
-  $('pill').className = 'pill ' + (online ? 'on' : 'off');
-  $('pillT').textContent = !b ? 'bridge not seen yet' : (online ? 'online' : 'offline') + ' · ' + ago(s.now - b.seen);
-  const active = online && (st.motion || st.remote);
-  $('state').classList.toggle('active', !!active);
-  $('stT').textContent = !online ? 'Bridge offline' : st.motion ? 'Motion detected' : st.live ? 'Live view' :
-    st.remote ? 'Capturing (your request)' : 'Watching';
-  $('stS').textContent = !b ? 'Waiting for the first check-in' :
-    (online && st.live ? 'A frame every ' + LV.every + ' s' : 'Checks in every ' + Math.round(pollMs / 1000) + ' s') +
-    ' · ' + (st.camera_connected ? 'camera connected' : 'camera not connected') +
-    (st.queued ? ' · ' + st.queued + ' photo(s) waiting to upload' : '');
-  err(online && st.last_error ? 'Last bridge error: ' + st.last_error : '');
-
-  const box = $('cmds'); box.textContent = '';
-  let photos = 0;
-  for (const c of s.commands) {
-    photos += c.photos || 0;
-    const what = c.type === 'snap' ? 'Snapshot' : 'Capture ' + (c.secs >= 60 ? c.secs / 60 + ' min' : c.secs + ' s');
-    let txt, cls = '';
-    if (c.state === 'queued') {
-      const left = Math.max(0, Math.round((pollMs - (s.now - (b ? b.seen : s.now))) / 1000));
-      txt = 'waiting for the bridge' + (online ? ' (next check-in in ~' + Math.max(left, 1) + ' s)' : ' (offline)');
-    } else if (c.state === 'expired') { txt = 'expired: the bridge didn’t check in'; cls = 'bad'; }
-    else if (c.photos) {
-      const running = c.type === 'burst' && s.now - c.taken < c.secs * 1000 + 15000;
-      txt = c.photos + ' photo' + (c.photos > 1 ? 's' : '') + ' uploaded' + (running ? ', capturing…' : ''); cls = running ? '' : 'ok';
-    } else txt = 'picked up, capturing…';
-    const row = document.createElement('div'); row.className = 'cmd';
-    const l = document.createElement('span'); const bl = document.createElement('b'); bl.textContent = what;
-    l.append(bl, ' · ' + new Date(c.created).toTimeString().substr(0, 5));
-    const r = document.createElement('span'); r.className = cls; r.textContent = txt;
-    row.append(l, r); box.appendChild(row);
-  }
-  // New photos from a request: refresh today's timeline.
-  if (lastPhotos >= 0 && photos > lastPhotos && DAY && DAYS[0] && DAY.id === DAYS[0].id) loadTimeline(DAY, true);
-  lastPhotos = photos;
-  liveLoadingText(s);
+  const isNew = s.latest && s.latest.id !== latestId;
   showLatest(s.latest);
   if (s.latest && latestId === s.latest.id) updateLatestCaption(s.latest);
+  // A new photo: refresh today's timeline.
+  if (isNew && lastPhotos >= 0 && DAY && DAYS[0] && DAY.id === DAYS[0].id) loadTimeline(DAY, true);
+  lastPhotos = 1;
 }
 
 let pollTimer = null;
 function schedulePoll() {
   clearTimeout(pollTimer);
   if (document.hidden) return;
-  pollTimer = setTimeout(poll, LV.on ? Math.min(5, LV.every) * 1000 : 5000);
+  pollTimer = setTimeout(poll, 15000);
 }
 async function poll() {
-  try { renderState(await run('ui_state', LV.on && !document.hidden ? LV.every : 0, DEVICE)); }
+  try { renderState(await run('ui_state', 0, DEVICE)); }
   catch (e) { err(String(e.message || e)); }
   schedulePoll();
 }
-
-document.querySelectorAll('.btns button').forEach(btn => btn.onclick = async () => {
-  document.querySelectorAll('.btns button').forEach(b => b.disabled = true);
-  try { renderState(await run('ui_capture', btn.dataset.k)); }
-  catch (e) { err(String(e.message || e)); }
-  setTimeout(() => document.querySelectorAll('.btns button').forEach(b => b.disabled = false), 1500);
-});
 
 function localDay(dt) {
   const p = n => String(n).padStart(2, '0');
@@ -286,89 +237,18 @@ function updateStale() {
   $('latestImg').classList.toggle('stale', old && LV.on && !LV.first);
 }
 
-// --- Live view: frames every N s while the page is open and visible ---
-const EVERY = [3, 5, 10, 30];
-const LV = { on: true, every: 5, startedAt: 0, first: false, renew: null };
-// A random id for this browser, so each device's live view is tracked separately.
+// The bridges' snapshot live view is gone (Live video replaces it); LV stays off.
+const LV = { on: false, every: 5, startedAt: 0, first: false };
 let DEVICE = '';
 try { DEVICE = localStorage.getItem('yicamDevice') || ''; } catch (e) {}
-if (!/^[A-Za-z0-9_-]{8,40}$/.test(DEVICE)) {
-  DEVICE = Math.random().toString(36).slice(2, 12) + Date.now().toString(36);
-  try { localStorage.setItem('yicamDevice', DEVICE); } catch (e) {}
-}
-try {
-  const v = JSON.parse(localStorage.getItem('yicamLive') || 'null');
-  if (v) { LV.on = v.on !== false; if (EVERY.indexOf(v.every) >= 0) LV.every = v.every; }
-} catch (e) {}
-function saveLV() { try { localStorage.setItem('yicamLive', JSON.stringify({ on: LV.on, every: LV.every })); } catch (e) {} }
-// The overlay is only for "nothing to show yet"; with an image, status goes to the bottom bar.
+if (!/^[A-Za-z0-9_-]{8,40}$/.test(DEVICE)) DEVICE = 'default';
 function setLoading(on, text) {
   const noImage = !$('latestImg').getAttribute('src');
   $('lload').hidden = !(on && noImage);
   if (text) $('lloadT').textContent = text;
 }
-// Timer line: fills until the next expected frame (or check-in); pulses when it's late.
-const TM = { start: 0, end: 0 };
-function timerStart(ms) { TM.start = Date.now(); TM.end = TM.start + ms; }
-setInterval(() => {
-  const bar = $('tbar');
-  bar.hidden = !LV.on || !TM.end;
-  if (bar.hidden) return;
-  const now = Date.now(), late = now > TM.end + 1500;
-  bar.classList.toggle('late', late);
-  if (!late) bar.firstElementChild.style.width = Math.min(100, 100 * (now - TM.start) / (TM.end - TM.start)) + '%';
-}, 250);
-function renderLiveCtl() {
-  $('liveBtn').textContent = LV.on ? '⏸ Pause' : '▶ Live view';
-  const box = $('every'); box.textContent = '';
-  for (const v of EVERY) {
-    const b = document.createElement('button'); b.textContent = v + ' s'; b.className = v === LV.every ? 'sel' : '';
-    b.onclick = () => { LV.every = v; saveLV(); renderLiveCtl(); if (LV.on && !document.hidden) liveStart(true); };
-    box.appendChild(b);
-  }
-}
-// The page's own status requests are the live view's heartbeat (see poll()).
-async function liveStart(keepFirst) {
-  if (!keepFirst) { LV.startedAt = Date.now(); LV.first = false; setLoading(true, 'Starting live view…'); updateStale(); }
-  try { renderState(await run('ui_live', 'start', LV.every, DEVICE)); } catch (e) { err(String(e.message || e)); }
-  schedulePoll();
-}
-async function liveStop() {
-  setLoading(false); TM.end = 0; updateStale();
-  $('latestStat').textContent = 'paused';
-  try { await run('ui_live', 'stop', 0, DEVICE); } catch (e) {}
-}
-$('liveBtn').onclick = () => {
-  LV.on = !LV.on; saveLV(); renderLiveCtl();
-  if (LV.on) liveStart(); else liveStop();
-  schedulePoll();
-};
-// Live status: the overlay text (only shown without any image) and the bottom bar's stats.
-function liveLoadingText(s) {
-  const b = s.bridge, st = b && b.status || {};
-  const stat = $('latestStat');
-  if (!LV.on) { stat.textContent = 'paused'; return; }
-  const pollMs = (st.live ? 10 : (st.poll_s || 30)) * 1000;  // the bridge checks in every 10 s while live
-  const queued = st.queued ? ' · ' + st.queued + ' waiting to upload' : '';
-  if (!b || s.now - b.seen > Math.max(90000, 3 * pollMs)) {
-    stat.textContent = 'bridge offline';
-    if (!LV.first) TM.end = 0;
-    return setLoading(true, 'Bridge offline: the live view starts when it checks in again.');
-  }
-  const lv = s.live;
-  const others = lv && lv.watchers > 1 ? ' · ' + lv.watchers + ' watching' : '';
-  const rate = lv && lv.every < LV.every ? lv.every : LV.every;  // another device may ask for faster
-  if (LV.first) { stat.textContent = 'every ' + rate + ' s' + others + queued; return; }
-  if (st.remote && st.live) {
-    stat.textContent = 'starting · every ' + LV.every + ' s' + queued;
-    if (!TM.end || Date.now() > TM.end + 1500) timerStart(LV.every * 1000);
-    return setLoading(true, 'Live view running, waiting for the first frame…');
-  }
-  const left = Math.max(1, Math.round((pollMs - (s.now - b.seen)) / 1000));
-  stat.textContent = 'next check-in ~' + left + ' s';
-  TM.start = Date.now() - (s.now - b.seen); TM.end = TM.start + pollMs;  // count down to the check-in
-  setLoading(true, 'Waiting for the bridge (next check-in in ~' + left + ' s)…');
-}
+function timerStart() {}
+$('tbar').hidden = true;
 
 // --- Days and calendar ---
 let DAYMAP = {}, calMonth = null;
@@ -567,8 +447,7 @@ $('mWrap').addEventListener('touchend', e => {
 });
 
 async function start() {
-  renderLiveCtl();
-  if (LV.on) liveStart(); else setLoading(false);
+  setLoading(true, 'Loading the latest photo…');
   poll();
   await refreshDays();
   if (DAYS.length) loadTimeline(DAYS[0]);
@@ -577,8 +456,8 @@ async function start() {
 
 setInterval(() => { if (!document.hidden && DAY && DAYS[0] && DAY.id === DAYS[0].id) loadTimeline(DAY, true); }, 60000);
 document.addEventListener('visibilitychange', () => {
-  if (document.hidden) { clearTimeout(pollTimer); if (LV.on) liveStop(); }  // background: stop frames
-  else { poll(); if (LV.on) liveStart(); }
+  if (document.hidden) clearTimeout(pollTimer);
+  else poll();
 });
 start();
 // --- Live video: WebRTC to the Pi gateway (signaling through the Apps Script) --
@@ -589,6 +468,8 @@ function rtcStat(t) { $('rtcStat').textContent = t || ''; }
 function rtcRender() {
   const g = RTC.gw, box = $('rtcCams');
   const online = g && g.seenAgoMs < 60000;
+  $('pill').className = 'pill ' + (online ? 'on' : 'off');
+  $('pillT').textContent = !g ? 'gateway not seen yet' : 'gateway ' + (online ? 'online' : 'offline · ' + ago(g.seenAgoMs));
   box.innerHTML = '';
   (g && g.cams || []).forEach(c => {
     const b = document.createElement('button');
