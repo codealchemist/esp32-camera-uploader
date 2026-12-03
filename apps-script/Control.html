@@ -10,8 +10,8 @@
 html,body{margin:0;background:var(--bg);color:var(--tx);
 font:15px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;-webkit-font-smoothing:antialiased}
 main{max-width:1180px;margin:0 auto;padding:14px 16px 40px;overflow-x:hidden}
-header{display:flex;align-items:center;gap:12px;margin-bottom:14px;flex-wrap:wrap}
-h1{font-size:20px;margin:0}
+header{display:flex;align-items:center;gap:10px;margin-bottom:14px}
+h1{font-size:20px;margin:0;white-space:nowrap}
 a{color:var(--ac);text-decoration:none}
 button{font:inherit;font-weight:600;font-size:14px;border-radius:10px;padding:9px 12px;cursor:pointer;line-height:1.2;
 border:1px solid var(--line);background:#ffffff08;color:var(--tx)}
@@ -20,8 +20,14 @@ svg{width:20px;height:20px;display:block;fill:none;stroke:currentColor;stroke-wi
 .tabs{display:flex;gap:4px;padding:3px;border-radius:99px;background:var(--card);border:1px solid var(--line)}
 .tabs button{border:0;border-radius:99px;padding:7px 14px;background:none;color:var(--mu)}
 .tabs button.sel{background:var(--ac);color:#06101f}
-.pill{margin-left:auto;display:inline-flex;align-items:center;gap:7px;padding:5px 11px;border-radius:99px;background:var(--card);
-border:1px solid var(--line);font-size:13px;color:var(--mu);white-space:nowrap}
+@media (max-width:420px){main{padding:10px 10px 32px}.tabs button{padding:6px 11px;font-size:13px}h1{font-size:18px}header{gap:8px}}
+.pill{margin-left:auto;display:inline-flex;align-items:center;gap:6px;padding:5px 10px;border-radius:99px;background:var(--card);
+border:1px solid var(--line);font-size:12px;font-weight:600;color:var(--mu);white-space:nowrap;cursor:pointer;position:relative;flex:none}
+.pill .dot{flex:none}
+.pill.on{color:#9be8c4}.pill.off{color:#ffb3c1}
+.pill #pillD{display:none;position:absolute;right:0;top:calc(100% + 6px);z-index:5;padding:7px 11px;border-radius:10px;
+background:var(--card);border:1px solid var(--line);box-shadow:0 6px 20px #0008;font-weight:400;color:var(--tx)}
+.pill.open #pillD{display:block}
 .dot{width:8px;height:8px;border-radius:50%;background:var(--mu)}
 .on .dot{background:var(--ok);box-shadow:0 0 0 3px #3ecf8e33}.off .dot{background:var(--bad)}
 .err{display:none;margin:0 0 12px;padding:9px 11px;border-radius:9px;background:#f0506e14;border:1px solid #f0506e44;
@@ -120,7 +126,7 @@ background:#0008;border-color:#ffffff33;font-size:22px;line-height:1;z-index:1}
 <header>
  <h1>YiCam</h1>
  <nav class="tabs"><button data-view="cams" class="sel">Cameras</button><button data-view="tl">Timeline</button></nav>
- <span class="pill" id="pill"><span class="dot"></span><span id="pillT">gateway…</span></span>
+ <span class="pill" id="pill" role="button" tabindex="0"><span class="dot"></span><span id="pillT">…</span><span id="pillD"></span></span>
 </header>
 <div class="err" id="err"></div>
 
@@ -239,10 +245,15 @@ async function refreshCams() {
 }
 function renderPill() {
   const on = gwOnline();
-  $('pill').className = 'pill ' + (on ? 'on' : 'off');
-  $('pill').title = 'Live video gateway (the Pi)';
-  $('pillT').textContent = !GW ? 'gateway not seen yet' : on ? 'live gateway online' : 'gateway offline · ' + ago(GW.seenAgoMs);
+  const open = $('pill').classList.contains('open');
+  $('pill').className = 'pill ' + (on ? 'on' : 'off') + (open ? ' open' : '');
+  // Compact: one word; tap for the details.
+  $('pillT').textContent = on ? 'Live' : 'Offline';
+  const d = !GW ? 'never seen' : on ? 'checked in ' + ago(GW.seenAgoMs) : 'offline, last seen ' + ago(GW.seenAgoMs);
+  $('pillD').textContent = 'Live video gateway (the Pi): ' + d;
+  $('pill').title = 'Live video gateway (the Pi): ' + d;
 }
+$('pill').onclick = () => { $('pill').classList.toggle('open'); clearTimeout($('pill').t); $('pill').t = setTimeout(() => $('pill').classList.remove('open'), 4000); };
 
 function renderCams() {
   const grid = $('grid');
