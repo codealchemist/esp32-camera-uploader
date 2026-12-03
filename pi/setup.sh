@@ -195,8 +195,10 @@ systemctl restart yicam-go2rtc.service yicam-live-relay.service
 # Wi-Fi power saving adds latency and drops on the Pi Zero W.
 if command -v nmcli >/dev/null; then
   nmcli -t -f NAME,TYPE connection show --active | while IFS=: read -r name type; do
-    [ "$type" = 802-11-wireless ] && nmcli connection modify "$name" 802-11-wireless.powersave 2 && echo "Wi-Fi power saving off for $name"
-  done
+    if [ "$type" = 802-11-wireless ]; then
+      nmcli connection modify "$name" 802-11-wireless.powersave 2 && echo "Wi-Fi power saving off for $name"
+    fi
+  done || true
 fi
 
 sleep 4
