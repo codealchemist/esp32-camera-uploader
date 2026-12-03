@@ -99,10 +99,21 @@ position:relative}
 .clips a{font-size:13px;padding:5px 10px;border-radius:99px;border:1px solid var(--line);color:var(--tx)}
 .empty{color:var(--mu);font-size:14px;padding:8px 0}
 .foot{color:var(--mu);font-size:12px;text-align:center;margin-top:8px}
+.rtc video[hidden]{display:none}
+.rtc video{display:block;width:100%;aspect-ratio:16/9;background:#000;border-radius:10px;margin-bottom:10px}
+.rtcb{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.rtcb button{padding:9px 14px}.rtcb button.on{background:var(--ac);border-color:var(--ac);color:#06101f}
+.rtcs{color:var(--mu);font-size:13px}
 </style>
 </head>
 <body><main>
 <header><h1>YiCam</h1><span class="pill" id="pill"><span class="dot"></span><span id="pillT">connecting…</span></span></header>
+
+<section class="card rtc" id="rtcCard">
+ <h2>Live video</h2>
+ <video id="rtcVideo" playsinline autoplay muted hidden></video>
+ <div class="rtcb"><span class="rtcb" id="rtcCams"></span><span class="rtcs" id="rtcStat">Looking for the gateway…</span></div>
+</section>
 
 <section class="card">
  <a class="latest" id="latest" href="#"><img id="latestImg" alt="Latest photo">
@@ -570,6 +581,98 @@ document.addEventListener('visibilitychange', () => {
   else { poll(); if (LV.on) liveStart(); }
 });
 start();
+// --- Live video: WebRTC to the Pi gateway (signaling through the Apps Script) --
+const RTC = { pc: null, cam: null, gw: null, holdMsg: 0 };  // holdMsg: keep an error shown until then
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+function rtcStat(t) { $('rtcStat').textContent = t || ''; }
+
+function rtcRender() {
+  const g = RTC.gw, box = $('rtcCams');
+  const online = g && g.seenAgoMs < 60000;
+  box.innerHTML = '';
+  (g && g.cams || []).forEach(c => {
+    const b = document.createElement('button');
+    b.textContent = (RTC.cam === c ? '■ ' : '▶ ') + c;
+    if (RTC.cam === c) b.className = 'on';
+    b.disabled = !online && RTC.cam !== c;
+    b.onclick = () => RTC.cam === c ? rtcStop() : rtcStart(c);
+    box.appendChild(b);
+  });
+  if (!RTC.pc && Date.now() > RTC.holdMsg) rtcStat(!g ? 'No gateway has checked in yet.' :
+    online ? 'Pick a camera.' : 'Gateway offline (last seen ' + ago(g.seenAgoMs) + ').');
+}
+
+async function rtcHello() {
+  try { RTC.gw = await run('ui_rtc_hello'); } catch (e) { return; }
+  rtcRender();
+}
+
+function rtcStop(keepStatus) {
+  const pc = RTC.pc;
+  RTC.pc = null; RTC.cam = null;
+  if (pc) try { pc.close(); } catch (e) {}
+  const v = $('rtcVideo'); v.srcObject = null; v.hidden = true;
+  RTC.holdMsg = keepStatus ? Date.now() + 60000 : 0;
+  rtcRender();
+}
+
+async function rtcStart(cam) {
+  rtcStop();
+  RTC.cam = cam;
+  const pc = new RTCPeerConnection({ iceServers: [{ urls: 'stun:stun.l.google.com:19302' }] });
+  RTC.pc = pc;
+  rtcRender();
+  rtcStat('Connecting to ' + cam + '…');
+  const ms = new MediaStream();
+  pc.addTransceiver('video', { direction: 'recvonly' });
+  pc.addTransceiver('audio', { direction: 'recvonly' });
+  pc.ontrack = ev => {
+    ms.addTrack(ev.track);
+    const v = $('rtcVideo');
+    if (v.srcObject !== ms) v.srcObject = ms;
+    v.hidden = false;
+    v.play().catch(() => {});
+  };
+  pc.onconnectionstatechange = () => {
+    if (pc !== RTC.pc) return;
+    const s = pc.connectionState;
+    if (s === 'connected') rtcStat('Live · ' + cam + ' · direct, encrypted');
+    else if (s === 'disconnected') rtcStat('Connection interrupted, waiting…');
+    else if (s === 'failed') { rtcStat('Could not connect: this network blocks a direct connection to home.'); rtcStop(true); }
+  };
+  try {
+    await pc.setLocalDescription(await pc.createOffer());
+    // Send the offer once with all its candidates: one trip through the script.
+    await new Promise(res => {
+      if (pc.iceGatheringState === 'complete') return res();
+      const t = setTimeout(res, 3000);
+      pc.addEventListener('icegatheringstatechange', () => { if (pc.iceGatheringState === 'complete') { clearTimeout(t); res(); } });
+    });
+    if (pc !== RTC.pc) return;
+    const id = await run('ui_rtc_offer', cam, pc.localDescription.sdp);
+    const t0 = Date.now();
+    while (pc === RTC.pc && Date.now() - t0 < 30000) {
+      await sleep(1000);
+      const a = await run('ui_rtc_answer', id);
+      if (pc !== RTC.pc) return;
+      if (!a) continue;
+      if (a.error) { rtcStat(a.error); rtcStop(true); return; }
+      rtcStat('Answer received, connecting…');
+      await pc.setRemoteDescription({ type: 'answer', sdp: a.sdp });
+      return;
+    }
+    if (pc === RTC.pc) { rtcStat('The gateway did not answer. Is the Pi on?'); rtcStop(true); }
+  } catch (e) {
+    if (pc === RTC.pc) { rtcStat('Live video failed: ' + (e && e.message || e)); rtcStop(true); }
+  }
+}
+
+rtcHello();
+setInterval(() => { if (!document.hidden) rtcHello(); }, 20000);
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) { if (RTC.pc) rtcStop(); } else rtcHello();
+});
+window.addEventListener('pagehide', () => { if (RTC.pc) rtcStop(); });
 </script>
 </body>
 </html>
