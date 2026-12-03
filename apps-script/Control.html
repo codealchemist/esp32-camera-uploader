@@ -9,58 +9,72 @@
 *{box-sizing:border-box}
 html,body{margin:0;background:var(--bg);color:var(--tx);
 font:15px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;-webkit-font-smoothing:antialiased}
-main{max-width:720px;margin:0 auto;padding:16px 16px 40px;overflow-x:hidden}
-.card{min-width:0}
-header{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:14px}
+main{max-width:1180px;margin:0 auto;padding:14px 16px 40px;overflow-x:hidden}
+header{display:flex;align-items:center;gap:12px;margin-bottom:14px;flex-wrap:wrap}
 h1{font-size:20px;margin:0}
-h2{font-size:12px;text-transform:uppercase;letter-spacing:.08em;color:var(--mu);margin:0 0 12px;font-weight:600}
 a{color:var(--ac);text-decoration:none}
-.pill{display:inline-flex;align-items:center;gap:7px;padding:5px 11px;border-radius:99px;background:var(--card);
+button{font:inherit;font-weight:600;font-size:14px;border-radius:10px;padding:9px 12px;cursor:pointer;line-height:1.2;
+border:1px solid var(--line);background:#ffffff08;color:var(--tx)}
+button:disabled{opacity:.45;cursor:default}
+svg{width:20px;height:20px;display:block;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.tabs{display:flex;gap:4px;padding:3px;border-radius:99px;background:var(--card);border:1px solid var(--line)}
+.tabs button{border:0;border-radius:99px;padding:7px 14px;background:none;color:var(--mu)}
+.tabs button.sel{background:var(--ac);color:#06101f}
+.pill{margin-left:auto;display:inline-flex;align-items:center;gap:7px;padding:5px 11px;border-radius:99px;background:var(--card);
 border:1px solid var(--line);font-size:13px;color:var(--mu);white-space:nowrap}
 .dot{width:8px;height:8px;border-radius:50%;background:var(--mu)}
 .on .dot{background:var(--ok);box-shadow:0 0 0 3px #3ecf8e33}.off .dot{background:var(--bad)}
-.card{background:var(--card);border:1px solid var(--line);border-radius:var(--r);padding:16px;margin-bottom:14px}
-.state{display:flex;align-items:center;gap:12px;margin-bottom:14px}
-.big{width:40px;height:40px;border-radius:50%;display:grid;place-items:center;background:#ffffff0d;flex:none}
-.big i{width:12px;height:12px;border-radius:50%;background:var(--mu)}
-.active .big{background:#f5a52422}.active .big i{background:var(--wa);animation:p 1.2s infinite}
-@keyframes p{0%{box-shadow:0 0 0 0 #f5a52499}100%{box-shadow:0 0 0 12px #f5a52400}}
-.state b{display:block;font-size:17px}.state span{color:var(--mu);font-size:13px}
-.btns{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
-button{font:inherit;font-weight:600;font-size:14px;border-radius:10px;padding:11px 6px;cursor:pointer;line-height:1.2;
-border:1px solid var(--line);background:#ffffff08;color:var(--tx)}
-button:disabled{opacity:.5}
-.pri{background:var(--ac);border-color:var(--ac);color:#06101f}
-.cmds{margin-top:12px;display:grid;gap:6px}
-.cmd{display:flex;flex-wrap:wrap;justify-content:space-between;gap:2px 10px;font-size:13px;color:var(--mu);padding:8px 10px;
-background:#ffffff06;border-radius:9px}
-.cmd b{color:var(--tx);font-weight:600}.cmd .ok{color:var(--ok)}.cmd .bad{color:var(--bad)}
-.err{display:none;margin-top:12px;padding:9px 11px;border-radius:9px;background:#f0506e14;border:1px solid #f0506e44;
+.err{display:none;margin:0 0 12px;padding:9px 11px;border-radius:9px;background:#f0506e14;border:1px solid #f0506e44;
 color:#ffb3c1;font-size:13px;overflow-wrap:anywhere}
-.latest{display:block;position:relative;margin:0 0 8px;border-radius:10px;overflow:hidden;background:#000;aspect-ratio:16/9;cursor:zoom-in}
-.latest img{width:100%;height:100%;object-fit:cover;display:block}
-.latest img:not([src]){visibility:hidden}
-.lload{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;
-background:#0b0d11cc;color:#cfd5e1;font-size:13px;text-align:center;padding:12px}
-.lload[hidden]{display:none}
-.lload span{max-width:260px}
-.spin{width:28px;height:28px;border-radius:50%;border:3px solid #ffffff22;border-top-color:var(--ac);animation:sp 1s linear infinite}
+[hidden]{display:none!important}
+
+/* Camera cards */
+.grid{display:grid;gap:14px;grid-template-columns:1fr}
+@media (min-width:900px){.grid{grid-template-columns:1fr 1fr}}
+.cam{background:var(--card);border:1px solid var(--line);border-radius:var(--r);overflow:hidden;min-width:0}
+.stage{position:relative;aspect-ratio:16/9;background:#000;overflow:hidden;user-select:none;-webkit-user-select:none}
+.stage img,.stage video{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;display:block}
+.stage img:not([src]){visibility:hidden}
+.stage.live img{visibility:hidden}
+.stage:not(.live) video{visibility:hidden}
+.stage .shade{position:absolute;inset:0;background:linear-gradient(#0007,#0000 28%,#0000 62%,#000a)}
+.badge{position:absolute;top:10px;display:flex;align-items:center;gap:6px;padding:4px 9px;border-radius:99px;
+background:#000a;color:#fff;font-size:12px;font-weight:600;backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px)}
+.badge.l{left:10px}.badge.r{right:10px;font-weight:500;color:#d5dae4}
+.badge .rec{width:8px;height:8px;border-radius:50%;background:var(--bad);animation:bl 1.4s infinite}
+@keyframes bl{50%{opacity:.35}}
+.play{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:68px;height:68px;border-radius:50%;padding:0;
+display:grid;place-items:center;background:#000a;border:2px solid #ffffffcc;color:#fff;backdrop-filter:blur(4px)}
+.play svg{width:30px;height:30px;fill:#fff;stroke:none;margin-left:4px}
+.play:not(:disabled):hover{background:var(--ac);border-color:var(--ac)}
+.msg{position:absolute;left:12px;right:12px;bottom:14px;text-align:center;color:#e3e7ee;font-size:13px;text-shadow:0 1px 3px #000}
+.spin{position:absolute;left:50%;top:50%;width:40px;height:40px;margin:-20px 0 0 -20px;border-radius:50%;
+border:3px solid #ffffff33;border-top-color:#fff;animation:sp 1s linear infinite}
 @keyframes sp{to{transform:rotate(360deg)}}
-.lctl{display:flex;align-items:center;gap:8px;margin:0 0 14px;flex-wrap:wrap}
-.lctl button{padding:6px 12px;font-size:13px;border-radius:99px}
-.lctl .every{display:flex;gap:4px;margin-left:auto}
-.lctl .every button{padding:5px 9px;font-size:12px;color:var(--mu)}
-.lctl .every button.sel{background:var(--ac);border-color:var(--ac);color:#06101f}
-.lctl small{color:var(--mu);font-size:12px}
-.latest img.stale{filter:grayscale(1) brightness(.85)}
-.cap{display:flex;justify-content:space-between;gap:10px;margin:0 2px 10px;font-size:12px;color:var(--tx)}
-.cap span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.cap span:last-child{color:var(--mu);flex:none}
-.tbar{position:absolute;left:0;right:0;bottom:0;height:3px;background:#ffffff1f}
-.tbar i{display:block;height:100%;width:0;background:var(--ac)}
-.tbar.late i{width:100%!important;animation:tb 1.2s ease-in-out infinite alternate}
-.tbar[hidden]{display:none}
-@keyframes tb{from{opacity:.25}to{opacity:1}}
+.bar{position:absolute;left:0;right:0;bottom:0;display:flex;align-items:center;gap:2px;padding:6px 8px;
+background:linear-gradient(#0000,#000c);transition:opacity .25s}
+.bar button{background:none;border:0;color:#fff;padding:8px;border-radius:8px}
+.bar button:hover:not(:disabled){background:#ffffff1f}
+.bar .sp{flex:1}
+.seg{display:flex;border:1px solid #ffffff55;border-radius:8px;overflow:hidden;margin:0 4px}
+.seg button{padding:5px 9px;font-size:12px;border-radius:0;color:#cfd5e1}
+.seg button.sel{background:#fff;color:#000}
+.stage.idle .bar,.stage.idle .badge.r{opacity:0}
+.stage.idle{cursor:none}
+.stage.max{position:fixed;inset:0;z-index:20;aspect-ratio:auto;border-radius:0}
+.stage:fullscreen{aspect-ratio:auto}
+.meta{display:flex;align-items:center;gap:10px;padding:11px 14px}
+.meta div{flex:1;min-width:0}
+.meta b{display:block;font-size:15px}
+.meta span{display:block;color:var(--mu);font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.meta button{display:flex;align-items:center;gap:6px;padding:7px 11px;font-size:13px;border-radius:99px}
+.meta button svg{width:16px;height:16px}
+
+/* Timeline */
+.card{background:var(--card);border:1px solid var(--line);border-radius:var(--r);padding:16px;max-width:760px;margin:0 auto}
+.chips{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:12px}
+.chips button{padding:6px 12px;font-size:13px;border-radius:99px;color:var(--mu)}
+.chips button.sel{background:var(--ac);border-color:var(--ac);color:#06101f}
 .tlh{display:flex;align-items:center;gap:6px;margin-bottom:12px}
 .tlh button{padding:7px 11px;font-size:14px;border-radius:99px}
 .tlh .day{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -74,8 +88,22 @@ background:#0b0d11cc;color:#cfd5e1;font-size:13px;text-align:center;padding:12px
 .calg button.has{color:var(--tx);background:#ffffff0d;border-color:var(--line);font-weight:600}
 .calg button.today{box-shadow:inset 0 0 0 1px var(--ac)}
 .calg button.sel{background:var(--ac);border-color:var(--ac);color:#06101f}
-.modal{position:fixed;inset:0;z-index:10;background:#000e;display:flex;flex-direction:column}
-.modal[hidden]{display:none}
+.ev{border-top:1px solid var(--line);padding:12px 0}.ev:first-child{border-top:0;padding-top:0}
+.evh{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:baseline;gap:2px 8px;margin-bottom:8px}
+.evh b{font-size:15px}.evh span{color:var(--mu);font-size:12px}
+.tag{font-size:11px;font-weight:600;padding:2px 7px;border-radius:99px;background:#ffffff10;color:var(--mu);margin-left:6px}
+.tag.c{background:#5b9dff22;color:#9cc2ff}
+.thumbs{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px}
+.thumbs a{display:block;aspect-ratio:16/9;border-radius:8px;overflow:hidden;background:#0b0d11 center/cover no-repeat;position:relative}
+.thumbs a.more{display:grid;place-items:center;color:var(--mu);font-size:13px;font-weight:600}
+.thumbs a i{position:absolute;left:4px;bottom:4px;font-style:normal;font-size:10px;font-weight:700;padding:1px 5px;border-radius:5px;background:#000b;color:#fff}
+.clips{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
+.clips a{font-size:13px;padding:5px 10px;border-radius:99px;border:1px solid var(--line);color:var(--tx)}
+.empty{color:var(--mu);font-size:14px;padding:8px 0}
+.foot{color:var(--mu);font-size:12px;text-align:center;margin-top:12px}
+
+/* Viewer */
+.modal{position:fixed;inset:0;z-index:30;background:#000e;display:flex;flex-direction:column}
 .mbar{display:flex;align-items:center;gap:8px;padding:10px 12px;color:#fff;font-size:14px}
 .mbar span{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-weight:600}
 .mbar a{font-size:13px;padding:6px 10px;border-radius:99px;border:1px solid #ffffff33;color:#fff;white-space:nowrap}
@@ -85,55 +113,31 @@ background:#0b0d11cc;color:#cfd5e1;font-size:13px;text-align:center;padding:12px
 .mmsg{color:#cfd5e1;font-size:14px;text-align:center;padding:20px}
 .mnav{position:absolute;top:50%;transform:translateY(-50%);width:44px;height:44px;border-radius:50%;padding:0;
 background:#0008;border-color:#ffffff33;font-size:22px;line-height:1;z-index:1}
-.mnav.prev{left:8px}.mnav.next{right:8px}.mnav[hidden]{display:none}
-.ev{border-top:1px solid var(--line);padding:12px 0}.ev:first-child{border-top:0;padding-top:0}
-.evh{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:baseline;gap:2px 8px;margin-bottom:8px}
-.evh b{font-size:15px}.evh span{color:var(--mu);font-size:12px}
-.tag{font-size:11px;font-weight:600;padding:2px 7px;border-radius:99px;background:#ffffff10;color:var(--mu);margin-left:6px}
-.tag.r{background:#5b9dff22;color:#9cc2ff}
-.thumbs{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px}
-.thumbs a{display:block;aspect-ratio:16/9;border-radius:8px;overflow:hidden;background:#0b0d11 center/cover no-repeat;
-position:relative}
-.thumbs a.more{display:grid;place-items:center;color:var(--mu);font-size:13px;font-weight:600}
-.clips{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
-.clips a{font-size:13px;padding:5px 10px;border-radius:99px;border:1px solid var(--line);color:var(--tx)}
-.empty{color:var(--mu);font-size:14px;padding:8px 0}
-.foot{color:var(--mu);font-size:12px;text-align:center;margin-top:8px}
-.rtc video[hidden]{display:none}
-.rtc video{display:block;width:100%;aspect-ratio:16/9;background:#000;border-radius:10px;margin-bottom:10px}
-.rtcb{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
-.rtcb button{padding:9px 14px}.rtcb button.on{background:var(--ac);border-color:var(--ac);color:#06101f}
-.rtcs{color:var(--mu);font-size:13px}
+.mnav.prev{left:8px}.mnav.next{right:8px}
 </style>
 </head>
 <body><main>
-<header><h1>YiCam</h1><span class="pill" id="pill"><span class="dot"></span><span id="pillT">gateway…</span></span></header>
+<header>
+ <h1>YiCam</h1>
+ <nav class="tabs"><button data-view="cams" class="sel">Cameras</button><button data-view="tl">Timeline</button></nav>
+ <span class="pill" id="pill"><span class="dot"></span><span id="pillT">gateway…</span></span>
+</header>
+<div class="err" id="err"></div>
 
-<section class="card rtc" id="rtcCard">
- <h2>Live video</h2>
- <video id="rtcVideo" playsinline autoplay muted hidden></video>
- <div class="rtcb"><span class="rtcb" id="rtcCams"></span><span class="rtcs" id="rtcStat">Looking for the gateway…</span></div>
-</section>
+<section id="vCams"><div class="grid" id="grid"><div class="empty">Loading cameras…</div></div></section>
 
-<section class="card">
- <h2>Latest photo</h2>
- <a class="latest" id="latest" href="#"><img id="latestImg" alt="Latest photo">
-  <div class="lload" id="lload"><i class="spin"></i><span id="lloadT">Starting live view…</span></div>
-  <div class="tbar" id="tbar"><i></i></div></a>
- <div class="cap"><span id="latestCap"></span><span id="latestStat"></span></div>
- <div class="err" id="err"></div>
-</section>
-
-<section class="card">
- <h2>Timeline</h2>
- <div class="tlh">
-  <button id="prevDay" title="Previous day with photos">‹</button>
-  <button class="day" id="dayBtn">–</button>
-  <button id="nextDay" title="Next day with photos">›</button>
-  <a id="dayDrive" href="#" title="Open this day's folder in Google Drive">Drive ↗</a>
+<section id="vTl" hidden>
+ <div class="card">
+  <div class="chips" id="tlCams"></div>
+  <div class="tlh">
+   <button id="prevDay" title="Previous day">‹</button>
+   <button class="day" id="dayBtn">–</button>
+   <button id="nextDay" title="Next day">›</button>
+   <a id="dayDrive" href="#" title="Open this day's folder in Google Drive">Drive ↗</a>
+  </div>
+  <div class="cal" id="cal" hidden></div>
+  <div id="tl"><div class="empty">Loading…</div></div>
  </div>
- <div class="cal" id="cal" hidden></div>
- <div id="tl"><div class="empty">Loading…</div></div>
 </section>
 <div class="foot" id="foot"></div>
 </main>
@@ -146,36 +150,28 @@ position:relative}
 const $ = id => document.getElementById(id);
 const run = (fn, ...args) => new Promise((ok, bad) =>
   google.script.run.withSuccessHandler(ok).withFailureHandler(bad)[fn](...args));
-let ST = null, DAYS = [], DAY = null, TL = null, thumbsAsked = new Set(), lastPhotos = -1;
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+const store = {
+  get(k, d) { try { const v = localStorage.getItem('yicam.' + k); return v === null ? d : JSON.parse(v); } catch (e) { return d; } },
+  set(k, v) { try { localStorage.setItem('yicam.' + k, JSON.stringify(v)); } catch (e) {} },
+};
+const ICON = {
+  play: '<svg viewBox="0 0 24 24"><path d="M7 4.5v15l12.5-7.5z"/></svg>',
+  stop: '<svg viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="1.5"/></svg>',
+  muted: '<svg viewBox="0 0 24 24"><path d="M11 5 6 9H3v6h3l5 4z"/><path d="m22 9-6 6M16 9l6 6"/></svg>',
+  sound: '<svg viewBox="0 0 24 24"><path d="M11 5 6 9H3v6h3l5 4z"/><path d="M15.5 8.5a5 5 0 0 1 0 7M18.5 5.5a9 9 0 0 1 0 13"/></svg>',
+  shot: '<svg viewBox="0 0 24 24"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg>',
+  pip: '<svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><rect x="12" y="11" width="6" height="5" rx="1" fill="currentColor"/></svg>',
+  fs: '<svg viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg>',
+  fsx: '<svg viewBox="0 0 24 24"><path d="M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5"/></svg>',
+  tl: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></svg>',
+};
 
 function ago(ms) {
   const s = Math.max(0, Math.round(ms / 1000));
-  return s < 60 ? s + ' s ago' : s < 3600 ? Math.round(s / 60) + ' min ago' : Math.round(s / 3600) + ' h ago';
+  return s < 60 ? s + ' s ago' : s < 3600 ? Math.round(s / 60) + ' min ago' : s < 172800 ? Math.round(s / 3600) + ' h ago' : Math.round(s / 86400) + ' days ago';
 }
 function err(m) { const e = $('err'); e.textContent = m || ''; e.style.display = m ? 'block' : 'none'; }
-
-function renderState(s) {
-  ST = s;
-  const isNew = s.latest && s.latest.id !== latestId;
-  showLatest(s.latest);
-  if (s.latest && latestId === s.latest.id) updateLatestCaption(s.latest);
-  // A new photo: refresh today's timeline.
-  if (isNew && lastPhotos >= 0 && DAY && DAYS[0] && DAY.id === DAYS[0].id) loadTimeline(DAY, true);
-  lastPhotos = 1;
-}
-
-let pollTimer = null;
-function schedulePoll() {
-  clearTimeout(pollTimer);
-  if (document.hidden) return;
-  pollTimer = setTimeout(poll, 15000);
-}
-async function poll() {
-  try { renderState(await run('ui_state', 0, DEVICE)); }
-  catch (e) { err(String(e.message || e)); }
-  schedulePoll();
-}
-
 function localDay(dt) {
   const p = n => String(n).padStart(2, '0');
   return dt.getFullYear() + '-' + p(dt.getMonth() + 1) + '-' + p(dt.getDate());
@@ -197,61 +193,375 @@ function nameTime(n) {
   const t = d.toTimeString().substr(0, 8);
   return localDay(d) === localDay(new Date()) ? t : dayLabel(localDay(d)) + ' ' + t;
 }
+function el(tag, cls, html) { const e = document.createElement(tag); if (cls) e.className = cls; if (html) e.innerHTML = html; return e; }
 
-// --- Latest photo: the newest upload, refreshed as the bridge sends more ---
-let latestId = null;
-async function showLatest(l) {
-  if (!l || l.id === latestId) return;
-  latestId = l.id;
-  const d = nameDate(l.name);
-  if (d && !DAYMAP[localDay(d)]) refreshDays();  // a new day folder appeared
+// --- Views ---------------------------------------------------------------------
+let VIEW = 'cams';
+function showView(v) {
+  VIEW = v; store.set('view', v);
+  document.querySelectorAll('.tabs button').forEach(b => b.classList.toggle('sel', b.dataset.view === v));
+  $('vCams').hidden = v !== 'cams'; $('vTl').hidden = v !== 'tl';
+  if (v === 'tl') { renderTlCams(); if (!TL_LOADED) startTimeline(); }
+}
+document.querySelectorAll('.tabs button').forEach(b => b.onclick = () => showView(b.dataset.view));
+
+// --- Cameras -------------------------------------------------------------------
+let CAMS = [], GW = null, NOW_SKEW = 0;
+const CARD = {};    // camera id -> {root, stage, img, video, ...}
+const LIVE = {};    // camera id -> live session
+const MEDIA = {};   // photo data URLs already loaded
+
+function gwOnline() { return !!GW && GW.seenAgoMs < 60000; }
+function streamsOf(cid) { return (GW && GW.cams || []).filter(s => s === cid || s.indexOf(cid + '_') === 0); }
+function qualitiesOf(cid) {
+  const ss = streamsOf(cid), q = [];
+  if (ss.indexOf(cid + '_sd') >= 0) q.push('sd');
+  if (ss.indexOf(cid + '_hd') >= 0) q.push('hd');
+  if (!q.length && ss.indexOf(cid) >= 0) q.push('');  // older gateway: one stream per camera
+  return q;
+}
+function preferredQ(cid) {
+  const q = qualitiesOf(cid);
+  const want = store.get('q.' + cid, window.innerWidth >= 700 ? 'hd' : 'sd');
+  return q.indexOf(want) >= 0 ? want : q[q.length - 1];
+}
+function streamName(cid, q) { return q ? cid + '_' + q : cid; }
+
+async function refreshCams() {
   try {
-    const m = await run('ui_media', l.id);
-    if (latestId !== l.id) return;
-    const src = 'data:' + m.mime + ';base64,' + m.data;
-    MEDIA[l.id] = src;
-    $('latestImg').src = src;
-    setLoading(false);  // there is an image now: never cover it
-    const d2 = nameDate(l.name);
-    if (LV.on && d2 && d2.getTime() >= LV.startedAt - 5000) {
-      LV.first = true;
-      timerStart(LV.every * 1000);  // a fresh frame: count down to the next one
+    const r = await run('ui_cameras');
+    GW = r.gw; NOW_SKEW = r.now - Date.now();
+    CAMS = r.cams;
+    renderPill();
+    renderCams();
+    err('');
+  } catch (e) { err('Could not load the cameras: ' + (e.message || e)); }
+}
+function renderPill() {
+  const on = gwOnline();
+  $('pill').className = 'pill ' + (on ? 'on' : 'off');
+  $('pill').title = 'Live video gateway (the Pi)';
+  $('pillT').textContent = !GW ? 'gateway not seen yet' : on ? 'live gateway online' : 'gateway offline · ' + ago(GW.seenAgoMs);
+}
+
+function renderCams() {
+  const grid = $('grid');
+  if (!CAMS.length) { grid.innerHTML = '<div class="empty">No cameras.</div>'; return; }
+  if (grid.querySelector('.empty')) grid.textContent = '';
+  CAMS.forEach(c => { if (!CARD[c.id]) buildCard(c); updateCard(c.id); });
+  // The small Drive thumbnails arrive much sooner than the full photos: show them first.
+  const quick = CAMS.filter(c => c.photo && !MEDIA[c.photo.id] && !THUMBS[c.photo.id] && !CARD[c.id].img.getAttribute('src')).map(c => c.photo.id);
+  if (quick.length) run('ui_thumbs', quick).then(got => {
+    for (const id in got) THUMBS[id] = got[id];
+    CAMS.forEach(c => { const k = CARD[c.id]; if (c.photo && got[c.photo.id] && !k.img.getAttribute('src')) k.img.src = got[c.photo.id]; });
+  }).catch(() => {});
+}
+
+function buildCard(c) {
+  const root = el('article', 'cam');
+  const stage = el('div', 'stage');
+  const img = el('img'); img.alt = c.name;
+  const video = el('video'); video.playsInline = true; video.muted = true; video.autoplay = true;
+  video.setAttribute('playsinline', ''); video.disablePictureInPicture = false;
+  const shade = el('div', 'shade');
+  const name = el('div', 'badge l');
+  const info = el('div', 'badge r');
+  const play = el('button', 'play', ICON.play); play.title = 'Watch live'; play.setAttribute('aria-label', 'Watch ' + c.name + ' live');
+  const spin = el('div', 'spin');
+  const msg = el('div', 'msg');
+  const bar = el('div', 'bar');
+  const bStop = el('button', '', ICON.stop); bStop.title = 'Stop';
+  const bMute = el('button', '', ICON.muted); bMute.title = 'Sound';
+  const sp = el('span', 'sp');
+  const seg = el('div', 'seg');
+  const bShot = el('button', '', ICON.shot); bShot.title = 'Save a frame';
+  const bPip = el('button', '', ICON.pip); bPip.title = 'Picture in picture';
+  const bFs = el('button', '', ICON.fs); bFs.title = 'Full screen';
+  bar.append(bStop, bMute, sp, seg, bShot, bPip, bFs);
+  stage.append(img, video, shade, name, info, play, spin, msg, bar);
+  const meta = el('div', 'meta');
+  const txt = el('div'); const tb = el('b'); tb.textContent = c.name; const ts = el('span'); txt.append(tb, ts);
+  const bTl = el('button', '', ICON.tl + '<span>Timeline</span>'); bTl.title = c.name + ' timeline';
+  meta.append(txt, bTl);
+  root.append(stage, meta);
+  $('grid').appendChild(root);
+  const k = CARD[c.id] = { root, stage, img, video, name, info, play, spin, msg, bar, bStop, bMute, seg, bShot, bPip, bFs, sub: ts, photoId: null };
+
+  play.onclick = e => { e.stopPropagation(); startLive(c.id); };
+  img.onclick = () => { if (!LIVE[c.id] && !play.disabled) startLive(c.id); };
+  bStop.onclick = e => { e.stopPropagation(); stopLive(c.id); };
+  bMute.onclick = e => {
+    e.stopPropagation();
+    video.muted = !video.muted;
+    if (!video.muted) video.play().catch(() => {});
+    updateCard(c.id);
+  };
+  bShot.onclick = e => { e.stopPropagation(); saveFrame(c.id); };
+  bPip.onclick = async e => {
+    e.stopPropagation();
+    try {
+      if (document.pictureInPictureElement === video) await document.exitPictureInPicture();
+      else await video.requestPictureInPicture();
+    } catch (x) { flash(c.id, 'Picture in picture is not available here.'); }
+  };
+  bFs.onclick = e => { e.stopPropagation(); toggleFullscreen(c.id); };
+  video.ondblclick = () => toggleFullscreen(c.id);
+  bTl.onclick = () => { TLCAM = c.id; store.set('tlcam', TLCAM); showView('tl'); startTimeline(); };
+  // Controls hide after a few seconds of no pointer activity while live.
+  const wake = () => {
+    stage.classList.remove('idle');
+    clearTimeout(k.idleT);
+    if (LIVE[c.id] && LIVE[c.id].state === 'live') k.idleT = setTimeout(() => stage.classList.add('idle'), 3500);
+  };
+  k.wake = wake;
+  stage.addEventListener('pointermove', wake);
+  stage.addEventListener('touchstart', wake, { passive: true });
+  video.addEventListener('playing', () => { const S = LIVE[c.id]; if (S && S.state !== 'live') { S.state = 'live'; S.since = Date.now(); updateCard(c.id); wake(); } });
+}
+
+function updateCard(cid) {
+  const c = CAMS.filter(x => x.id === cid)[0], k = CARD[cid];
+  if (!c || !k) return;
+  const S = LIVE[cid], on = gwOnline(), qs = qualitiesOf(cid);
+  const live = !!S, playing = live && S.state === 'live';
+  k.stage.classList.toggle('live', playing);
+  k.play.hidden = live;
+  k.play.disabled = !on || !qs.length;
+  k.spin.hidden = !live || playing;
+  k.bar.hidden = !live;
+  k.info.hidden = !playing;
+  // Top-left: name, or LIVE with the elapsed time.
+  if (playing) {
+    const s = Math.floor((Date.now() - S.since) / 1000);
+    k.name.innerHTML = '<span class="rec"></span>LIVE ' + Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0');
+  } else k.name.textContent = c.name;
+  // Center/bottom message.
+  let m = '';
+  if (live && !playing) m = S.note || 'Connecting…';
+  else if (!live && k.note && Date.now() < k.noteUntil) m = k.note;
+  else if (!live && !on) m = GW ? 'Live view unavailable: the gateway is offline' : 'Live view: no gateway yet';
+  else if (!live && !qs.length) m = 'This camera has no live stream on the gateway';
+  k.msg.textContent = m; k.msg.hidden = !m || playing;
+  // Sound: only when the stream carries audio.
+  const hasAudio = playing && S.ms.getAudioTracks().length > 0;
+  k.bMute.disabled = !hasAudio;
+  k.bMute.innerHTML = hasAudio && !k.video.muted ? ICON.sound : ICON.muted;
+  k.bMute.title = !playing ? 'Sound' : !hasAudio ? 'This camera sends no sound' : k.video.muted ? 'Turn sound on' : 'Mute';
+  // SD/HD switch, when the camera has both.
+  k.seg.textContent = '';
+  k.seg.hidden = qs.filter(Boolean).length < 2;
+  qs.filter(Boolean).forEach(q => {
+    const b = el('button', live && S.q === q ? 'sel' : ''); b.textContent = q.toUpperCase();
+    b.title = q === 'hd' ? 'High definition' : 'Standard definition (less data)';
+    b.onclick = e => { e.stopPropagation(); store.set('q.' + cid, q); if (!S || S.q !== q) startLive(cid, q); };
+    k.seg.appendChild(b);
+  });
+  k.bPip.hidden = !(document.pictureInPictureEnabled && k.video.requestPictureInPicture);
+  const isFs = document.fullscreenElement === k.stage || k.stage.classList.contains('max');
+  k.bFs.innerHTML = isFs ? ICON.fsx : ICON.fs; k.bFs.title = isFs ? 'Exit full screen' : 'Full screen';
+  // Subtitle: live details, or the last motion.
+  if (playing) {
+    k.sub.textContent = 'Live · ' + (S.q ? S.q.toUpperCase() + ' · ' : '') + (S.path || 'connected') + ' · end-to-end encrypted';
+  } else {
+    const t = [c.photo && nameDate(c.photo.name), c.clip && nameDate(c.clip.name)].filter(Boolean).sort((a, b) => b - a)[0];
+    k.sub.textContent = t ? 'Last motion ' + nameTime(localName(t)) + ' · ' + ago(Date.now() + NOW_SKEW - t) : 'No motion saved yet';
+  }
+  // Poster: the newest photo (unless a fresher frame from live view is showing).
+  if (c.photo && c.photo.id !== k.photoId && (!k.framePoster || nameDate(c.photo.name) > k.framePoster)) loadPoster(cid, c.photo);
+}
+function localName(d) {  // a Date back to the yyyyMMdd-HHmmss form nameTime() reads
+  const p = n => String(n).padStart(2, '0');
+  return d.getFullYear() + p(d.getMonth() + 1) + p(d.getDate()) + '-' + p(d.getHours()) + p(d.getMinutes()) + p(d.getSeconds());
+}
+async function loadPoster(cid, photo) {
+  const k = CARD[cid];
+  k.photoId = photo.id;
+  try {
+    const src = MEDIA[photo.id] || await mediaSrc(photo.id);
+    if (k.photoId === photo.id) { k.img.src = src; k.framePoster = 0; }
+  } catch (e) { k.photoId = null; }
+}
+async function mediaSrc(id) {
+  const m = await run('ui_media', id);
+  const src = 'data:' + m.mime + ';base64,' + m.data;
+  if (Object.keys(MEDIA).length > 40) for (const x in MEDIA) { delete MEDIA[x]; break; }
+  MEDIA[id] = src;
+  return src;
+}
+function flash(cid, text) { const k = CARD[cid]; k.note = text; k.noteUntil = Date.now() + 8000; updateCard(cid); setTimeout(() => updateCard(cid), 8100); }
+
+// --- Live video: WebRTC to the Pi gateway (signaling through the Apps Script) ---
+async function startLive(cid, q, retry) {
+  if (q === undefined) q = preferredQ(cid);
+  const prev = LIVE[cid];
+  stopLive(cid, true);
+  const k = CARD[cid];
+  const S = LIVE[cid] = { cid, q, state: 'connecting', ms: new MediaStream(), retries: retry ? prev.retries : 0, note: retry ? 'Reconnecting…' : 'Connecting…' };
+  const pc = S.pc = new RTCPeerConnection({ iceServers: [{ urls: 'stun:stun.l.google.com:19302' }] });
+  pc.addTransceiver('video', { direction: 'recvonly' });
+  pc.addTransceiver('audio', { direction: 'recvonly' });
+  pc.ontrack = ev => {
+    S.ms.addTrack(ev.track);
+    if (k.video.srcObject !== S.ms) k.video.srcObject = S.ms;
+    k.video.play().catch(() => {});
+    updateCard(cid);
+  };
+  pc.onconnectionstatechange = () => {
+    if (LIVE[cid] !== S) return;
+    const st = pc.connectionState;
+    if (st === 'connected') { clearTimeout(S.dropT); S.retries = 0; S.note = 'Starting video…'; updateCard(cid); }
+    else if (st === 'disconnected') { clearTimeout(S.dropT); S.dropT = setTimeout(() => lost(cid, S), 6000); }
+    else if (st === 'failed') lost(cid, S);
+  };
+  updateCard(cid);
+  S.tick = setInterval(() => { if (LIVE[cid] === S) { updateCard(cid); stats(cid, S); } }, 1000);
+  try {
+    await pc.setLocalDescription(await pc.createOffer());
+    // One trip through the script: send the offer with all its candidates.
+    await new Promise(res => {
+      if (pc.iceGatheringState === 'complete') return res();
+      const t = setTimeout(res, 3000);
+      pc.addEventListener('icegatheringstatechange', () => { if (pc.iceGatheringState === 'complete') { clearTimeout(t); res(); } });
+    });
+    if (LIVE[cid] !== S) return;
+    const id = await run('ui_rtc_offer', streamName(cid, q), pc.localDescription.sdp);
+    const t0 = Date.now();
+    while (LIVE[cid] === S && Date.now() - t0 < 30000) {
+      await sleep(1000);
+      const a = await run('ui_rtc_answer', id);
+      if (LIVE[cid] !== S) return;
+      if (!a) continue;
+      if (a.error) return fail(cid, a.error);
+      S.note = 'Connecting to the camera…'; updateCard(cid);
+      await pc.setRemoteDescription({ type: 'answer', sdp: a.sdp });
+      return;
     }
-    updateStale();
-    $('latest').onclick = e => { e.preventDefault(); openViewer([{ id: l.id, name: l.name, url: m.url, kind: 'photo' }], 0); };
-    updateLatestCaption(l);
-  } catch (e) { latestId = null; }
+    if (LIVE[cid] === S) fail(cid, 'The gateway did not answer. Is the Pi on?');
+  } catch (e) {
+    if (LIVE[cid] === S) fail(cid, 'Live video failed: ' + (e && e.message || e));
+  }
 }
-let latestName = null;
-function updateLatestCaption(l) {
-  latestName = l.name;
-  const d = nameDate(l.name);
-  $('latestCap').textContent = (/-l\.jpe?g$/i.test(l.name) ? 'Live · ' : 'Latest · ') + nameTime(l.name) +
-    (d ? ' · ' + ago(Date.now() - d) : '') + (/-r\.jpe?g$/i.test(l.name) ? ' · requested' : '');
-  updateStale();
+function lost(cid, S) {  // the connection dropped: try again a few times
+  if (LIVE[cid] !== S) return;
+  if (S.retries < 3) { S.retries++; const n = S.retries; setTimeout(() => { if (LIVE[cid] === S) startLive(cid, S.q, true); }, 1500 * n); S.note = 'Connection lost, reconnecting…'; S.state = 'connecting'; updateCard(cid); }
+  else fail(cid, 'Could not connect: this network may block a direct connection to home.');
 }
-// While waiting for a current frame, an image older than 5 minutes shows in black and white.
-function updateStale() {
-  const d = nameDate(latestName);
-  const old = !!d && Date.now() - d.getTime() > 5 * 60 * 1000;
-  $('latestImg').classList.toggle('stale', old && LV.on && !LV.first);
+function fail(cid, text) { stopLive(cid); flash(cid, text); }
+function stopLive(cid, quiet) {
+  const S = LIVE[cid], k = CARD[cid];
+  if (!S) return;
+  if (S.state === 'live') grabPoster(cid);  // keep the last frame on the card
+  delete LIVE[cid];
+  clearInterval(S.tick); clearTimeout(S.dropT); clearTimeout(k.idleT);
+  try { S.pc.close(); } catch (e) {}
+  if (document.pictureInPictureElement === k.video) document.exitPictureInPicture().catch(() => {});
+  k.video.srcObject = null;
+  k.stage.classList.remove('idle');
+  if (!quiet) exitFullscreen(cid);
+  updateCard(cid);
+}
+function grabPoster(cid) {
+  const k = CARD[cid], v = k.video;
+  if (!v.videoWidth) return;
+  try {
+    const c = document.createElement('canvas'); c.width = v.videoWidth; c.height = v.videoHeight;
+    c.getContext('2d').drawImage(v, 0, 0);
+    k.img.src = c.toDataURL('image/jpeg', 0.85); k.framePoster = Date.now();
+  } catch (e) {}
+}
+async function stats(cid, S) {
+  try {
+    const r = await S.pc.getStats();
+    let v = null, pair = null; const cand = {};
+    r.forEach(x => {
+      if (x.type === 'inbound-rtp' && (x.kind || x.mediaType) === 'video') v = x;
+      if (x.type === 'candidate-pair' && x.state === 'succeeded' && (x.nominated || x.selected)) pair = x;
+      if (x.type === 'remote-candidate') cand[x.id] = x;
+    });
+    const k = CARD[cid], parts = [];
+    if (S.q) parts.push(S.q.toUpperCase());
+    if (v && v.frameWidth) parts.push(v.frameWidth + '×' + v.frameHeight);
+    if (v && v.framesPerSecond) parts.push(Math.round(v.framesPerSecond) + ' fps');
+    if (v && S.lastBytes !== undefined) {
+      const kbps = (v.bytesReceived - S.lastBytes) * 8 / 1000 / ((v.timestamp - S.lastTs) / 1000);
+      if (kbps >= 0) parts.push(kbps >= 1000 ? (kbps / 1000).toFixed(1) + ' Mb/s' : Math.round(kbps) + ' kb/s');
+    }
+    if (v) { S.lastBytes = v.bytesReceived; S.lastTs = v.timestamp; }
+    const rc = pair && cand[pair.remoteCandidateId];
+    S.path = rc ? (rc.candidateType === 'relay' ? 'relayed' : rc.candidateType === 'host' ? 'direct, home network' : 'direct') : S.path;
+    k.info.textContent = parts.join(' · ');
+  } catch (e) {}
 }
 
-// The bridges' snapshot live view is gone (Live video replaces it); LV stays off.
-const LV = { on: false, every: 5, startedAt: 0, first: false };
-let DEVICE = '';
-try { DEVICE = localStorage.getItem('yicamDevice') || ''; } catch (e) {}
-if (!/^[A-Za-z0-9_-]{8,40}$/.test(DEVICE)) DEVICE = 'default';
-function setLoading(on, text) {
-  const noImage = !$('latestImg').getAttribute('src');
-  $('lload').hidden = !(on && noImage);
-  if (text) $('lloadT').textContent = text;
+// Full screen: the real thing when allowed, the page's own when not (iframes, iPhone).
+function toggleFullscreen(cid) {
+  const k = CARD[cid];
+  if (document.fullscreenElement === k.stage || k.stage.classList.contains('max')) return exitFullscreen(cid);
+  const fallback = () => {
+    if (k.video.webkitEnterFullscreen && LIVE[cid] && LIVE[cid].state === 'live' && !document.fullscreenEnabled) {
+      try { k.video.webkitEnterFullscreen(); return; } catch (e) {}
+    }
+    k.stage.classList.add('max'); document.body.style.overflow = 'hidden'; updateCard(cid);
+  };
+  if (k.stage.requestFullscreen && document.fullscreenEnabled) k.stage.requestFullscreen().then(() => updateCard(cid), fallback);
+  else fallback();
 }
-function timerStart() {}
-$('tbar').hidden = true;
+function exitFullscreen(cid) {
+  const k = CARD[cid];
+  if (document.fullscreenElement === k.stage) document.exitFullscreen().catch(() => {});
+  if (k.stage.classList.contains('max')) { k.stage.classList.remove('max'); document.body.style.overflow = ''; }
+  updateCard(cid);
+}
+document.addEventListener('fullscreenchange', () => Object.keys(CARD).forEach(updateCard));
+document.addEventListener('keydown', e => {
+  if (e.key !== 'Escape' || !$('modal').hidden) return;
+  Object.keys(CARD).forEach(cid => { if (CARD[cid].stage.classList.contains('max')) exitFullscreen(cid); });
+});
 
-// --- Days and calendar ---
+// A still from the live video, shown in the viewer, where it can be saved.
+function saveFrame(cid) {
+  const k = CARD[cid], v = k.video;
+  if (!v.videoWidth) return;
+  const c = document.createElement('canvas'); c.width = v.videoWidth; c.height = v.videoHeight;
+  c.getContext('2d').drawImage(v, 0, 0);
+  const cam = CAMS.filter(x => x.id === cid)[0];
+  const name = localName(new Date()) + '-' + cid + '-frame.jpg';
+  openViewer([{ kind: 'photo', local: c.toDataURL('image/jpeg', 0.92), name: name, title: (cam ? cam.name : cid) + ' · frame' }], 0);
+}
+
+// Stop live video in the background (data, battery); resume when back.
+let RESUME = [];
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) {
+    RESUME = Object.keys(LIVE).filter(cid => document.pictureInPictureElement !== CARD[cid].video);
+    RESUME.forEach(cid => stopLive(cid, true));
+  } else {
+    refreshCams().then(() => { RESUME.forEach(cid => { if (!LIVE[cid] && gwOnline()) startLive(cid); }); RESUME = []; });
+  }
+});
+window.addEventListener('pagehide', () => Object.keys(LIVE).forEach(cid => stopLive(cid, true)));
+
+// --- Timeline --------------------------------------------------------------------
+let DAYS = [], DAY = null, TL = null, TL_LOADED = false, thumbsAsked = new Set();
+let TLCAM = store.get('tlcam', '');
 let DAYMAP = {}, calMonth = null;
+function camName(id) { const c = CAMS.filter(x => x.id === id)[0]; return c ? c.name : id; }
+function camShort(id) { const m = /(\d+)$/.exec(id || ''); return m ? m[1] : (id || '').slice(0, 2); }
+function renderTlCams() {
+  const box = $('tlCams'); box.textContent = '';
+  [{ id: '', name: 'All cameras' }].concat(CAMS).forEach(c => {
+    const b = el('button', c.id === TLCAM ? 'sel' : ''); b.textContent = c.name;
+    b.onclick = () => { TLCAM = c.id; store.set('tlcam', TLCAM); renderTlCams(); if (DAY) loadTimeline(DAY); };
+    box.appendChild(b);
+  });
+}
+async function startTimeline() {
+  TL_LOADED = true;
+  renderTlCams();
+  if (!DAYS.length) await refreshDays();
+  if (DAYS.length) loadTimeline(DAY && DAYMAP[DAY.day] ? DAY : DAYS[0]);
+  else $('tl').innerHTML = '<div class="empty">Nothing saved yet.</div>';
+}
 async function refreshDays() {
   try {
     DAYS = await run('ui_days');
@@ -278,27 +588,26 @@ $('dayBtn').onclick = () => {
 function renderCal() {
   const c = $('cal'); c.textContent = '';
   const y = calMonth.getFullYear(), mo = calMonth.getMonth();
-  const head = document.createElement('div'); head.className = 'calh';
-  const pb = document.createElement('button'); pb.textContent = '‹'; pb.onclick = () => { calMonth = new Date(y, mo - 1, 1); renderCal(); };
-  const nb = document.createElement('button'); nb.textContent = '›'; nb.onclick = () => { calMonth = new Date(y, mo + 1, 1); renderCal(); };
-  const title = document.createElement('span'); title.textContent = calMonth.toLocaleDateString(undefined, { month: 'long', year: 'numeric' });
+  const head = el('div', 'calh');
+  const pb = el('button'); pb.textContent = '‹'; pb.onclick = () => { calMonth = new Date(y, mo - 1, 1); renderCal(); };
+  const nb = el('button'); nb.textContent = '›'; nb.onclick = () => { calMonth = new Date(y, mo + 1, 1); renderCal(); };
+  const title = el('span'); title.textContent = calMonth.toLocaleDateString(undefined, { month: 'long', year: 'numeric' });
   const days = Object.keys(DAYMAP).sort();
   pb.disabled = !days.length || days[0] >= localDay(calMonth);
   nb.disabled = !days.length || days[days.length - 1] < localDay(new Date(y, mo + 1, 1));
   head.append(pb, title, nb); c.appendChild(head);
-  const g = document.createElement('div'); g.className = 'calg';
+  const g = el('div', 'calg');
   const monday = new Date(2024, 0, 1);  // a Monday, for weekday names
   for (let k = 0; k < 7; k++) {
-    const i = document.createElement('i');
-    i.textContent = new Date(monday.getTime() + k * 86400000).toLocaleDateString(undefined, { weekday: 'narrow' });
+    const i = el('i'); i.textContent = new Date(monday.getTime() + k * 86400000).toLocaleDateString(undefined, { weekday: 'narrow' });
     g.appendChild(i);
   }
   const lead = (new Date(y, mo, 1).getDay() + 6) % 7;  // Monday first
-  for (let k = 0; k < lead; k++) g.appendChild(document.createElement('span'));
+  for (let k = 0; k < lead; k++) g.appendChild(el('span'));
   const today = localDay(new Date());
   for (let d = 1; d <= new Date(y, mo + 1, 0).getDate(); d++) {
     const key = localDay(new Date(y, mo, d));
-    const b = document.createElement('button'); b.textContent = d;
+    const b = el('button'); b.textContent = d;
     b.className = (DAYMAP[key] ? 'has' : '') + (key === today ? ' today' : '') + (DAY && DAY.day === key ? ' sel' : '');
     b.disabled = !DAYMAP[key];
     b.onclick = () => { $('cal').hidden = true; loadTimeline(DAYMAP[key]); };
@@ -306,42 +615,48 @@ function renderCal() {
   }
   c.appendChild(g);
 }
-
 async function loadTimeline(d, quiet) {
   DAY = d; renderDayNav();
+  const want = TLCAM;
   if (!quiet) $('tl').innerHTML = '<div class="empty">Loading…</div>';
-  try { TL = await run('ui_timeline', d.id); if (DAY && DAY.id === d.id) renderTimeline(); }
-  catch (e) { $('tl').innerHTML = ''; const m = document.createElement('div'); m.className = 'empty';
-    m.textContent = 'Could not load: ' + (e.message || e); $('tl').appendChild(m); }
+  try {
+    const t = await run('ui_timeline', d.id, want);
+    if (DAY && DAY.id === d.id && TLCAM === want) { TL = t; renderTimeline(); }
+  } catch (e) {
+    $('tl').textContent = ''; const m = el('div', 'empty');
+    m.textContent = 'Could not load: ' + (e.message || e); $('tl').appendChild(m);
+  }
 }
-
 function renderTimeline() {
   const box = $('tl'); box.textContent = '';
-  $('foot').textContent = '';
-  if (!TL.events.length) { box.innerHTML = '<div class="empty">Nothing saved this day.</div>'; return; }
-  const want = [];
+  if (!TL.events.length) {
+    box.innerHTML = '<div class="empty">Nothing saved this day' + (TLCAM ? ' by ' + camName(TLCAM) : '') + '.</div>';
+    return;
+  }
+  const want = [], all = !TLCAM;
   for (const ev of TL.events) {
-    const e = document.createElement('div'); e.className = 'ev';
-    const h = document.createElement('div'); h.className = 'evh';
-    const t = document.createElement('b'); t.textContent = ev.start === ev.end ? ev.start : ev.start + '–' + ev.end;
-    const tag = document.createElement('span'); tag.className = 'tag' + (ev.remote ? ' r' : '');
-    tag.textContent = ev.remote ? 'requested' : 'motion'; t.appendChild(tag);
-    const c = document.createElement('span');
+    const e = el('div', 'ev');
+    const h = el('div', 'evh');
+    const t = el('b'); t.textContent = ev.start === ev.end ? ev.start : ev.start + '–' + ev.end;
+    if (all) (ev.cams || []).forEach(id => { const g = el('span', 'tag c'); g.textContent = camName(id); t.appendChild(g); });
+    const c = el('span');
     c.textContent = [ev.photos.length && ev.photos.length + ' photo' + (ev.photos.length > 1 ? 's' : ''),
                      ev.videos.length && ev.videos.length + ' clip' + (ev.videos.length > 1 ? 's' : '')].filter(Boolean).join(' · ');
     h.append(t, c); e.appendChild(h);
     const photos = ev.photos.map(p => Object.assign({ kind: 'photo' }, p));
+    const multi = all && (ev.cams || []).length > 1;
     if (photos.length) {
-      const g = document.createElement('div'); g.className = 'thumbs';
+      const g = el('div', 'thumbs');
       const shown = photos.length > 8 ? photos.slice(0, 7) : photos;
       shown.forEach((p, idx) => {
-        const a = document.createElement('a'); a.href = p.url; a.title = p.name; a.dataset.id = p.id;
+        const a = el('a'); a.href = p.url; a.title = p.name; a.dataset.id = p.id;
+        if (multi && p.cam) { const i = el('i'); i.textContent = camShort(p.cam); a.appendChild(i); }
         a.onclick = evt => { evt.preventDefault(); openViewer(photos, idx); };
         if (THUMBS[p.id]) a.style.backgroundImage = 'url("' + THUMBS[p.id] + '")'; else want.push(p.id);
         g.appendChild(a);
       });
       if (shown.length < photos.length) {  // opens the viewer at the first hidden photo
-        const a = document.createElement('a'); a.className = 'more'; a.href = TL.folderUrl;
+        const a = el('a', 'more'); a.href = TL.folderUrl;
         a.textContent = '+' + (photos.length - shown.length);
         a.onclick = evt => { evt.preventDefault(); openViewer(photos, shown.length); };
         g.appendChild(a);
@@ -350,9 +665,9 @@ function renderTimeline() {
     }
     if (ev.videos.length) {
       const clips = ev.videos.map(v => Object.assign({ kind: 'video' }, v));
-      const cl = document.createElement('div'); cl.className = 'clips';
+      const cl = el('div', 'clips');
       clips.forEach((v, idx) => {
-        const a = document.createElement('a'); a.href = v.url; a.textContent = '▶ ' + v.time;
+        const a = el('a'); a.href = v.url; a.textContent = '▶ ' + v.time + (multi && v.cam ? ' · ' + camShort(v.cam) : '');
         a.onclick = evt => { evt.preventDefault(); openViewer(clips, idx); };
         cl.appendChild(a);
       });
@@ -362,7 +677,6 @@ function renderTimeline() {
   }
   loadThumbs(want.filter(id => !thumbsAsked.has(id)));
 }
-
 const THUMBS = {};
 async function loadThumbs(ids) {
   for (let i = 0; i < ids.length; i += 12) {
@@ -378,8 +692,7 @@ async function loadThumbs(ids) {
   }
 }
 
-// --- Viewer: photos and clips without leaving the page ---
-const MEDIA = {};  // photo data URLs already loaded
+// --- Viewer: photos, clips and saved frames without leaving the page ---
 const V = { items: [], i: 0, gen: 0, url: null };
 function openViewer(items, i) {
   V.items = items; V.i = i;
@@ -388,7 +701,8 @@ function openViewer(items, i) {
 }
 function closeViewer() {
   V.gen++; clearStage();
-  $('modal').hidden = true; document.body.style.overflow = '';
+  $('modal').hidden = true;
+  if (!document.querySelector('.stage.max')) document.body.style.overflow = '';
 }
 function clearStage() {
   const v = $('mStage').querySelector('video');
@@ -399,26 +713,30 @@ function clearStage() {
 async function showItem() {
   const it = V.items[V.i], g = ++V.gen;
   clearStage();
-  $('mTitle').textContent = (it.kind === 'video' ? 'Clip · ' : 'Photo · ') + nameTime(it.name) +
-    (V.items.length > 1 ? '  (' + (V.i + 1) + '/' + V.items.length + ')' : '');
-  $('mDrive').href = it.url || '#';
+  const cam = it.cam ? ' · ' + camName(it.cam) : '';
+  $('mTitle').textContent = it.title || ((it.kind === 'video' ? 'Clip · ' : 'Photo · ') + nameTime(it.name) + cam +
+    (V.items.length > 1 ? '  (' + (V.i + 1) + '/' + V.items.length + ')' : ''));
+  const dl = $('mDrive');
+  if (it.local) { dl.href = it.local; dl.setAttribute('download', it.name); dl.textContent = 'Download'; }
+  else { dl.href = it.url || '#'; dl.removeAttribute('download'); dl.textContent = 'Open in Drive'; }
   $('mPrev').hidden = V.i <= 0; $('mNext').hidden = V.i >= V.items.length - 1;
   const st = $('mStage');
-  const place = src => { st.textContent = ''; const im = document.createElement('img'); im.src = src; im.alt = it.name || ''; st.appendChild(im); };
+  const place = src => { st.textContent = ''; const im = el('img'); im.src = src; im.alt = it.name || ''; st.appendChild(im); };
+  if (it.local) return place(it.local);
   if (it.kind !== 'video' && MEDIA[it.id]) return place(MEDIA[it.id]);
-  const msg = document.createElement('div'); msg.className = 'mmsg';
+  const msg = el('div', 'mmsg');
   msg.textContent = it.kind === 'video' ? 'Loading clip (about 5 MB)…' : 'Loading…';
   st.appendChild(msg);
   try {
     const m = await run('ui_media', it.id);
     if (g !== V.gen) return;
-    if (!it.url) { it.url = m.url; $('mDrive').href = m.url; }
+    if (!it.url) { it.url = m.url; dl.href = m.url; }
     if (m.tooBig) { msg.textContent = 'This file is too large to show here. Use “Open in Drive”.'; return; }
     if (it.kind === 'video') {
       const bin = atob(m.data), arr = new Uint8Array(bin.length);
       for (let k = 0; k < bin.length; k++) arr[k] = bin.charCodeAt(k);
       V.url = URL.createObjectURL(new Blob([arr], { type: m.mime }));
-      const v = document.createElement('video');
+      const v = el('video');
       v.controls = true; v.playsInline = true; v.autoplay = true; v.src = V.url;
       st.textContent = ''; st.appendChild(v);
     } else {
@@ -446,114 +764,14 @@ $('mWrap').addEventListener('touchend', e => {
   if (Math.abs(dx) > 50 && !$('mStage').querySelector('video')) step(dx < 0 ? 1 : -1);
 });
 
-async function start() {
-  setLoading(true, 'Loading the latest photo…');
-  poll();
-  await refreshDays();
-  if (DAYS.length) loadTimeline(DAYS[0]);
-  else $('tl').innerHTML = '<div class="empty">Nothing saved yet.</div>';
-}
-
-setInterval(() => { if (!document.hidden && DAY && DAYS[0] && DAY.id === DAYS[0].id) loadTimeline(DAY, true); }, 60000);
-document.addEventListener('visibilitychange', () => {
-  if (document.hidden) clearTimeout(pollTimer);
-  else poll();
-});
-start();
-// --- Live video: WebRTC to the Pi gateway (signaling through the Apps Script) --
-const RTC = { pc: null, cam: null, gw: null, holdMsg: 0 };  // holdMsg: keep an error shown until then
-const sleep = ms => new Promise(r => setTimeout(r, ms));
-function rtcStat(t) { $('rtcStat').textContent = t || ''; }
-
-function rtcRender() {
-  const g = RTC.gw, box = $('rtcCams');
-  const online = g && g.seenAgoMs < 60000;
-  $('pill').className = 'pill ' + (online ? 'on' : 'off');
-  $('pillT').textContent = !g ? 'gateway not seen yet' : 'gateway ' + (online ? 'online' : 'offline · ' + ago(g.seenAgoMs));
-  box.innerHTML = '';
-  (g && g.cams || []).forEach(c => {
-    const b = document.createElement('button');
-    b.textContent = (RTC.cam === c ? '■ ' : '▶ ') + c;
-    if (RTC.cam === c) b.className = 'on';
-    b.disabled = !online && RTC.cam !== c;
-    b.onclick = () => RTC.cam === c ? rtcStop() : rtcStart(c);
-    box.appendChild(b);
-  });
-  if (!RTC.pc && Date.now() > RTC.holdMsg) rtcStat(!g ? 'No gateway has checked in yet.' :
-    online ? 'Pick a camera.' : 'Gateway offline (last seen ' + ago(g.seenAgoMs) + ').');
-}
-
-async function rtcHello() {
-  try { RTC.gw = await run('ui_rtc_hello'); } catch (e) { return; }
-  rtcRender();
-}
-
-function rtcStop(keepStatus) {
-  const pc = RTC.pc;
-  RTC.pc = null; RTC.cam = null;
-  if (pc) try { pc.close(); } catch (e) {}
-  const v = $('rtcVideo'); v.srcObject = null; v.hidden = true;
-  RTC.holdMsg = keepStatus ? Date.now() + 60000 : 0;
-  rtcRender();
-}
-
-async function rtcStart(cam) {
-  rtcStop();
-  RTC.cam = cam;
-  const pc = new RTCPeerConnection({ iceServers: [{ urls: 'stun:stun.l.google.com:19302' }] });
-  RTC.pc = pc;
-  rtcRender();
-  rtcStat('Connecting to ' + cam + '…');
-  const ms = new MediaStream();
-  pc.addTransceiver('video', { direction: 'recvonly' });
-  pc.addTransceiver('audio', { direction: 'recvonly' });
-  pc.ontrack = ev => {
-    ms.addTrack(ev.track);
-    const v = $('rtcVideo');
-    if (v.srcObject !== ms) v.srcObject = ms;
-    v.hidden = false;
-    v.play().catch(() => {});
-  };
-  pc.onconnectionstatechange = () => {
-    if (pc !== RTC.pc) return;
-    const s = pc.connectionState;
-    if (s === 'connected') rtcStat('Live · ' + cam + ' · direct, encrypted');
-    else if (s === 'disconnected') rtcStat('Connection interrupted, waiting…');
-    else if (s === 'failed') { rtcStat('Could not connect: this network blocks a direct connection to home.'); rtcStop(true); }
-  };
-  try {
-    await pc.setLocalDescription(await pc.createOffer());
-    // Send the offer once with all its candidates: one trip through the script.
-    await new Promise(res => {
-      if (pc.iceGatheringState === 'complete') return res();
-      const t = setTimeout(res, 3000);
-      pc.addEventListener('icegatheringstatechange', () => { if (pc.iceGatheringState === 'complete') { clearTimeout(t); res(); } });
-    });
-    if (pc !== RTC.pc) return;
-    const id = await run('ui_rtc_offer', cam, pc.localDescription.sdp);
-    const t0 = Date.now();
-    while (pc === RTC.pc && Date.now() - t0 < 30000) {
-      await sleep(1000);
-      const a = await run('ui_rtc_answer', id);
-      if (pc !== RTC.pc) return;
-      if (!a) continue;
-      if (a.error) { rtcStat(a.error); rtcStop(true); return; }
-      rtcStat('Answer received, connecting…');
-      await pc.setRemoteDescription({ type: 'answer', sdp: a.sdp });
-      return;
-    }
-    if (pc === RTC.pc) { rtcStat('The gateway did not answer. Is the Pi on?'); rtcStop(true); }
-  } catch (e) {
-    if (pc === RTC.pc) { rtcStat('Live video failed: ' + (e && e.message || e)); rtcStop(true); }
-  }
-}
-
-rtcHello();
-setInterval(() => { if (!document.hidden) rtcHello(); }, 20000);
-document.addEventListener('visibilitychange', () => {
-  if (document.hidden) { if (RTC.pc) rtcStop(); } else rtcHello();
-});
-window.addEventListener('pagehide', () => { if (RTC.pc) rtcStop(); });
+// --- Start ---------------------------------------------------------------------
+(async function start() {
+  await refreshCams();
+  showView(store.get('view', 'cams') === 'tl' ? 'tl' : 'cams');
+})();
+// Cards and gateway status every 20 s (this also keeps the gateway answering fast).
+setInterval(() => { if (!document.hidden) refreshCams(); }, 20000);
+setInterval(() => { if (!document.hidden && VIEW === 'tl' && DAY && DAYS[0] && DAY.id === DAYS[0].id) loadTimeline(DAY, true); }, 60000);
 </script>
 </body>
 </html>

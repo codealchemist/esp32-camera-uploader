@@ -158,7 +158,7 @@ function handleSaved_(body) {
  * Opened by you (deployment "Only myself", signed in): the control page.
  * Anyone else, e.g. the bridge's own deployment opened anonymously: a health check.
  */
-const CODE_VERSION = '0.11.0';
+const CODE_VERSION = '0.12.0';
 
 function doGet(e) {
   // ?diag=1: why the control page does or doesn't open. Only yes/no answers,
@@ -323,8 +323,9 @@ function ui_days() {
  * apart), newest first. Times come from the file names the bridge gives:
  * yyyyMMdd-HHmmss[-NN][-r].jpg and yyyyMMdd-HHmmss.mp4.
  */
-function ui_timeline(dayId) {
+function ui_timeline(dayId, camId) {
   requireOwner_();
+  const only = camId ? cameraById_(camId) : null;  // one camera's timeline, or all of them
   const rootId = rootFolderId_();
   const folder = Drive.Files.get(String(dayId), { fields: 'id, name, mimeType, parents' });
   if (folder.mimeType !== FOLDER_MIME || !DAY_RE.test(folder.name) || (folder.parents || []).indexOf(rootId) < 0) {
@@ -344,11 +345,13 @@ function ui_timeline(dayId) {
       const isVideo = /^video\//.test(f.mimeType);
       if (!isVideo && !/^image\//.test(f.mimeType)) return;
       if (/-l\.jpe?g$/i.test(f.name)) return;  // live-view frames aren't events
+      const cam = cameraOfFile_(f.name);
+      if (only && (!cam || cam.id !== only.id)) return;
       const m = /^(\d{4})(\d{2})(\d{2})-(\d{2})(\d{2})(\d{2})/.exec(f.name);
       const t = m ? Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +m[6])  // local time, as UTC fields
                   : new Date(f.createdTime).getTime();
       items.push({ id: f.id, name: f.name, url: f.webViewLink, video: isVideo, t: t, named: !!m,
-                   remote: /-r\.jpe?g$/i.test(f.name) });
+                   remote: /-r\.jpe?g$/i.test(f.name), cam: cam ? cam.id : '' });
       if (f.thumbnailLink) thumbs['th_' + f.id] = f.thumbnailLink;
     });
     pageToken = res.nextPageToken;
@@ -360,11 +363,12 @@ function ui_timeline(dayId) {
   let ev = null;
   for (const it of items) {
     if (!ev || it.t - ev.end > 2 * 60 * 1000) {
-      ev = { start: it.t, end: it.t, photos: [], videos: [] };
+      ev = { start: it.t, end: it.t, photos: [], videos: [], cams: [] };
       events.push(ev);
     }
     ev.end = Math.max(ev.end, it.t);
-    (it.video ? ev.videos : ev.photos).push({ id: it.id, name: it.name, url: it.url, remote: it.remote, t: it.t });
+    (it.video ? ev.videos : ev.photos).push({ id: it.id, name: it.name, url: it.url, remote: it.remote, t: it.t, cam: it.cam });
+    if (it.cam && ev.cams.indexOf(it.cam) < 0) ev.cams.push(it.cam);
   }
   const hhmm = t => new Date(t).toISOString().substr(11, 5);  // t holds local time in UTC fields
   return {
@@ -372,8 +376,8 @@ function ui_timeline(dayId) {
     folderUrl: 'https://drive.google.com/drive/folders/' + folder.id,
     events: events.reverse().map(e => ({
       start: hhmm(e.start), end: hhmm(e.end),
-      remote: e.photos.length > 0 && e.photos.every(p => p.remote),
-      photos: e.photos, videos: e.videos.map(v => ({ id: v.id, url: v.url, name: v.name, time: hhmm(v.t) })),
+      remote: e.photos.length > 0 && e.photos.every(p => p.remote), cams: e.cams.sort(),
+      photos: e.photos, videos: e.videos.map(v => ({ id: v.id, url: v.url, name: v.name, time: hhmm(v.t), cam: v.cam })),
     })),
   };
 }
@@ -460,6 +464,76 @@ function ui_rtc_answer(id) {
   if (!a) return null;
   cache.remove('RTC_A_' + id);
   return JSON.parse(a);
+}
+
+// --- Cameras: the page's camera cards -------------------------------------------
+// Files carry the camera in their name (…-yicam1.jpg); live streams are named
+// <id>_hd / <id>_sd on the Pi gateway. Override with the CAMERAS script
+// property: [{"id":"cam1","name":"Camera 1","tag":"yicam1"}, …].
+const DEFAULT_CAMERAS = [
+  { id: 'cam1', name: 'Camera 1', tag: 'yicam1' },
+  { id: 'cam2', name: 'Camera 2', tag: 'yicam2' },
+];
+
+function cameras_() {
+  try {
+    const v = JSON.parse(PropertiesService.getScriptProperties().getProperty('CAMERAS') || 'null');
+    if (Array.isArray(v) && v.length) {
+      return v.filter(c => c && RTC_CAM_RE.test(String(c.id)) && /^[A-Za-z0-9_-]{1,30}$/.test(String(c.tag)))
+        .map(c => ({ id: String(c.id), name: String(c.name || c.id).slice(0, 40), tag: String(c.tag) }));
+    }
+  } catch (err) {}
+  return DEFAULT_CAMERAS;
+}
+
+function cameraById_(id) {
+  const c = cameras_().filter(x => x.id === String(id))[0];
+  if (!c) throw new Error('Unknown camera');
+  return c;
+}
+
+function cameraOfFile_(name) {
+  const m = /-([A-Za-z0-9_]+)\.(jpe?g|mp4)$/i.exec(name || '');
+  return m ? cameras_().filter(c => c.tag === m[1])[0] || null : null;
+}
+
+/**
+ * The cards: each camera's newest photo and clip, plus the live gateway's
+ * status (and, like ui_rtc_hello, it wakes the relay up for fast answers).
+ * The newest 150 files are enough to find both cameras' latest; cached 20 s.
+ */
+function ui_cameras() {
+  requireOwner_();
+  const cache = CacheService.getScriptCache();
+  cache.put('RTC_WANT', String(Date.now()), 600);
+  const cams = cameras_();
+  let latest = JSON.parse(cache.get('CAM_LATEST') || 'null');
+  if (!latest) {
+    latest = {};
+    try {
+      const res = Drive.Files.list({
+        q: "(mimeType = 'image/jpeg' or mimeType = 'video/mp4') and trashed = false",
+        orderBy: 'createdTime desc', fields: 'files(id, name, mimeType)', pageSize: 150,
+      });
+      (res.files || []).forEach(f => {
+        if (/-l\.jpe?g$/i.test(f.name)) return;
+        const c = cameraOfFile_(f.name);
+        if (!c) return;
+        const k = /^video\//.test(f.mimeType) ? 'clip' : 'photo';
+        const e = latest[c.id] = latest[c.id] || {};
+        if (!e[k] || f.name > e[k].name) e[k] = { id: f.id, name: f.name };
+      });
+    } catch (err) {
+      console.error('camera latest lookup: ' + err);
+    }
+    cache.put('CAM_LATEST', JSON.stringify(latest), 20);
+  }
+  return {
+    now: Date.now(),
+    gw: rtcGateway_(),
+    cams: cams.map(c => ({ id: c.id, name: c.name, photo: (latest[c.id] || {}).photo || null,
+                           clip: (latest[c.id] || {}).clip || null })),
+  };
 }
 
 /**

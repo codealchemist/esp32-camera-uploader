@@ -7,12 +7,15 @@
 # What it installs:
 #   /opt/yicam-live/go2rtc                 go2rtc (pinned version, checksum verified)
 #   /opt/yicam-live/yicam-live-relay.py    WebRTC signaling through the Apps Script
-#   /etc/yicam-live/go2rtc.yaml            camera streams (with their passwords)
-#   /etc/yicam-live/relay.conf             Apps Script URL and TOKEN
+#   /etc/yicam-live/cameras.json           cameras and their logins (root only)
+#   /etc/yicam-live/go2rtc.yaml            streams, generated from cameras.json
+#   /etc/yicam-live/relay.conf             Apps Script URL and TOKEN, stream names
+# Streams are <camera>_hd and <camera>_sd. With ffmpeg installed, camera audio
+# (AAC, which browsers can't take over WebRTC) is converted to Opus.
 #   yicam-go2rtc.service, yicam-live-relay.service (user yicam-live, sandboxed)
 # Also turns on automatic security updates and Wi-Fi power saving off.
 #
-# Network: go2rtc's API listens on 127.0.0.1 only. The only port it opens is
+# Network: go2rtc's API and RTSP listen on 127.0.0.1 only. The only port it opens is
 # 8555 (WebRTC, encrypted) for viewers. Nothing needs forwarding on the router.
 set -euo pipefail
 
@@ -47,9 +50,11 @@ KEEP=n
 if [ -f $ETC/relay.conf ] && [ -f $ETC/go2rtc.yaml ]; then
   ask KEEP "Settings already saved. Keep them? (y/n)" y
 fi
+ask AUDIO "Camera sound: install ffmpeg to convert it (about 100 MB)? (y/n)" y
 if [ "$KEEP" != y ]; then
   echo
-  echo "Apps Script: the same URL and TOKEN the cameras use."
+  echo "Apps Script: the URL and TOKEN the CAMERAS use (deployment ID AKfycbx...),"
+  echo "not the control page's address."
   ask SCRIPT_URL "Apps Script URL (https://script.google.com/macros/s/…/exec)" ""
   case "$SCRIPT_URL" in https://script.google.com/macros/s/*/exec) ;; *) echo "That doesn't look like an Apps Script /exec URL."; exit 1 ;; esac
   ask_secret TOKEN "Apps Script TOKEN"
@@ -67,6 +72,10 @@ fi
 echo; echo "== Packages and automatic security updates"
 apt-get update -q
 DEBIAN_FRONTEND=noninteractive apt-get install -y -q curl ca-certificates python3 unattended-upgrades
+if [ "$AUDIO" = y ]; then
+  DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends ffmpeg
+fi
+HAVE_FFMPEG=0; command -v ffmpeg >/dev/null && HAVE_FFMPEG=1
 cat > /etc/apt/apt.conf.d/20auto-upgrades <<'EOF'
 APT::Periodic::Update-Package-Lists "1";
 APT::Periodic::Unattended-Upgrade "1";
@@ -89,26 +98,65 @@ install -m 755 "$HERE/yicam-live-relay.py" $OPT/yicam-live-relay.py
 
 # --- Config ------------------------------------------------------------------
 install -d -m 750 -o root -g $SVC_USER $ETC
-if [ "$KEEP" != y ]; then
-  umask 027
-  # Written by Python so passwords with any characters end up correctly
-  # escaped (JSON is valid YAML). Secrets go through the environment, never argv.
-  SCRIPT_URL="$SCRIPT_URL" TOKEN="$TOKEN" CAM_USER="$CAM_USER" \
-  CAM1_IP="$CAM1_IP" CAM1_PW="$CAM1_PW" CAM2_IP="$CAM2_IP" CAM2_PW="$CAM2_PW" \
-  python3 - "$ETC" <<'EOF'
-import json, os, sys
-from urllib.parse import quote
+umask 027
+# Written by Python so passwords with any characters end up correctly escaped
+# (JSON is valid YAML). Secrets go through the environment, never argv.
+KEEP="$KEEP" HAVE_FFMPEG="$HAVE_FFMPEG" \
+SCRIPT_URL="${SCRIPT_URL:-}" TOKEN="${TOKEN:-}" CAM_USER="${CAM_USER:-}" \
+CAM1_IP="${CAM1_IP:-}" CAM1_PW="${CAM1_PW:-}" CAM2_IP="${CAM2_IP:-}" CAM2_PW="${CAM2_PW:-}" \
+python3 - "$ETC" <<'PYEOF'
+import json, os, re, sys
+from urllib.parse import quote, unquote, urlsplit
 etc = sys.argv[1]
 e = os.environ
-def rtsp(ip, pw, path):
-    return "rtsp://%s:%s@%s:554/%s" % (quote(e["CAM_USER"], safe=""), quote(pw, safe=""), ip, path)
-streams = {"cam1": rtsp(e["CAM1_IP"], e["CAM1_PW"], "ch0_0.h264")}   # yi-hack-Allwinner: high stream
-if e.get("CAM2_PW"):
-    streams["cam2"] = rtsp(e["CAM2_IP"], e["CAM2_PW"], "ch0_1.h264")  # yi-hack-v5: low stream
+camf, relayf, g2f = (os.path.join(etc, n) for n in ("cameras.json", "relay.conf", "go2rtc.yaml"))
+
+if e["KEEP"] == "y":
+    relay = {}
+    for line in open(relayf):
+        if "=" in line:
+            k, v = line.rstrip("\n").split("=", 1)
+            relay[k] = v
+    if os.path.exists(camf):
+        cams = json.load(open(camf))
+    else:  # first version: streams cam1/cam2 in go2rtc.yaml, no cameras.json
+        cams = []
+        for name, url in sorted(json.load(open(g2f))["streams"].items()):
+            url = url[0] if isinstance(url, list) else url
+            cid = re.sub(r"_(hd|sd)$", "", name)
+            if any(c["id"] == cid for c in cams):
+                continue
+            u = urlsplit(url)
+            cams.append({"id": cid, "ip": u.hostname, "user": unquote(u.username or ""),
+                         "pw": unquote(u.password or ""), "hd": cid == "cam1", "sd": True,
+                         "audio": cid == "cam1"})
+        print("Converted the saved settings (%s)." % ", ".join(c["id"] for c in cams))
+else:
+    relay = {"SCRIPT_URL": e["SCRIPT_URL"], "TOKEN": e["TOKEN"]}
+    # Camera 1 (yi-hack-Allwinner) serves both streams with sound; camera 2
+    # (yi-hack-v5, short on memory) only the small one, silent.
+    cams = [{"id": "cam1", "ip": e["CAM1_IP"], "user": e["CAM_USER"], "pw": e["CAM1_PW"],
+             "hd": True, "sd": True, "audio": True}]
+    if e.get("CAM2_PW"):
+        cams.append({"id": "cam2", "ip": e["CAM2_IP"], "user": e["CAM_USER"], "pw": e["CAM2_PW"],
+                     "hd": False, "sd": True, "audio": False})
+
+streams = {}
+for c in cams:
+    base = "rtsp://%s:%s@%s:554/" % (quote(c["user"], safe=""), quote(c["pw"], safe=""), c["ip"])
+    for q, path in (("hd", "ch0_0.h264"), ("sd", "ch0_1.h264")):
+        if not c.get(q):
+            continue
+        name = "%s_%s" % (c["id"], q)
+        src = [base + path]
+        if c.get("audio") and e["HAVE_FFMPEG"] == "1":
+            src.append("ffmpeg:%s#audio=opus" % name)  # the camera's AAC as Opus
+        streams[name] = src
+
 cfg = {
     "log": {"level": "info"},
     "api": {"listen": "127.0.0.1:1984"},       # local only: the relay talks to it
-    "rtsp": {"listen": ""},                    # no RTSP server
+    "rtsp": {"listen": "127.0.0.1:8554"},      # local only: ffmpeg reads streams here
     "srtp": {"listen": ""},                    # no HomeKit
     "webrtc": {
         "listen": ":8555",
@@ -117,14 +165,19 @@ cfg = {
     },
     "streams": streams,
 }
-with open(os.path.join(etc, "go2rtc.yaml"), "w") as f:
+old = os.umask(0o077)
+with open(camf, "w") as f:
+    json.dump(cams, f, indent=2)
+os.umask(old)
+with open(g2f, "w") as f:
     json.dump(cfg, f, indent=2)
-with open(os.path.join(etc, "relay.conf"), "w") as f:
-    f.write("SCRIPT_URL=%s\nTOKEN=%s\nCAMS=%s\n" % (e["SCRIPT_URL"], e["TOKEN"], " ".join(streams)))
-EOF
-  umask 022
-  unset TOKEN CAM1_PW CAM2_PW
-fi
+with open(relayf, "w") as f:
+    f.write("SCRIPT_URL=%s\nTOKEN=%s\nCAMS=%s\n" % (relay["SCRIPT_URL"], relay["TOKEN"], " ".join(streams)))
+print("Streams: " + " ".join(streams))
+PYEOF
+umask 022
+unset TOKEN CAM1_PW CAM2_PW
+chown root:root $ETC/cameras.json; chmod 600 $ETC/cameras.json
 chown root:$SVC_USER $ETC/go2rtc.yaml $ETC/relay.conf
 chmod 640 $ETC/go2rtc.yaml $ETC/relay.conf
 
