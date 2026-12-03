@@ -24,10 +24,17 @@ REC=/tmp/sd/record
 LOG=/tmp/drive_upload.log
 PASS_EVERY=20        # seconds between looks at the record folder
 MAX_TRIES=5          # a clip that fails this many passes in a row is skipped
-SNAP_GAP=60          # at most one motion photo burst per this many seconds
-SNAP_COUNT=2         # photos per motion start, SNAP_EVERY seconds apart
-SNAP_EVERY=2
+# Motion photos: at most SNAP_MAX per minute of video. The first comes at motion
+# start, then one every SNAP_EVERY seconds while the camera keeps recording.
+SNAP_MAX=4
+SNAP_EVERY=15
 SNAP_RES=high        # conf may set low: camera 2 needs ~15 s for high, ~1 s for low
+# RING_SECS > 0 (conf, camera 1): keep a small photo every second for that many
+# seconds, so the first photo can come from just before the motion was reported.
+# The cameras report motion a few seconds late; a quick pass is often over by then.
+RING_SECS=0
+RING=/tmp/drive_upload-ring
+PHOTO_QUEUE=/tmp/sd/drive_upload_photos   # photos whose upload failed, retried later
 
 if [ -d /tmp/sd/yi-hack-v5 ]; then
   P=/tmp/sd/yi-hack-v5
@@ -66,9 +73,14 @@ log() {
 
 # --- Apps Script and Drive -------------------------------------------------
 AT=""; AT_EXP=0
+TOKEN_FILE=/tmp/drive_upload.token  # shared by the clip loop and photo uploads
 token() {  # a Drive access token, reused for 45 minutes
   now=$(date +%s)
   [ -n "$AT" ] && [ "$now" -lt "$AT_EXP" ] && return 0
+  if [ -s $TOKEN_FILE ]; then
+    read -r AT_EXP AT < $TOKEN_FILE
+    [ -n "$AT" ] && [ "$now" -lt "$AT_EXP" ] && return 0
+  fi
   r=$($CURL -m 60 -L -d "" "$SCRIPT_URL?token=$TOKEN&action=token")
   AT=$(echo "$r" | $JQ -r '.access_token // empty' 2>/dev/null)
   if [ -z "$AT" ]; then
@@ -76,6 +88,7 @@ token() {  # a Drive access token, reused for 45 minutes
     return 1
   fi
   AT_EXP=$((now + 2700))
+  echo "$AT_EXP $AT" > $TOKEN_FILE.t && mv $TOKEN_FILE.t $TOKEN_FILE
 }
 
 F_DAY=""; F_ID=""
@@ -99,7 +112,7 @@ upload() {  # $1 file, $2 Drive name, $3 type; uploads into F_ID, sets FILE_ID
     "https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable&fields=id" |
     tr -d '\r' | sed -n 's/^[Ll]ocation: //p')
   if [ -z "$loc" ]; then
-    AT=""  # maybe an expired token: get a new one next time
+    AT=""; rm -f $TOKEN_FILE  # maybe an expired token: get a new one next time
     return 1
   fi
   r=$($CURL -m 900 -X PUT -H "Content-Type: $3" -T "$1" "$loc")
@@ -180,7 +193,7 @@ after_pass() {  # count failures of the same clip; skip it after MAX_TRIES
 # unused by yi-hack itself. MOTION_HEX is the start of the "motion start" message.
 motion_watch() {
   [ -n "$MOTION_HEX" ] || return
-  last_snap=0
+  burst=0
   # ipc_read prints the messages on stderr.
   $HACK/bin/ipc_read -n 2 -d 2>&1 | while read -r line; do
     case "$line" in
@@ -188,32 +201,86 @@ motion_watch() {
       *) continue ;;
     esac
     now=$(date +%s)
-    [ $((now - last_snap)) -ge $SNAP_GAP ] || continue
-    last_snap=$now
-    # Grab the photo right away; upload it in the background so the next
-    # motion message is read on time even while the camera's uplink is busy.
-    # No watermark: it slows the grab a lot, and the camera's own time overlay
-    # (TIME_OSD) is in the frame anyway.
-    i=1
-    while [ $i -le $SNAP_COUNT ]; do
-      stamp=$(date +%Y%m%d-%H%M%S)
-      jpg=/tmp/drive_upload-$stamp-$i.jpg
-      $HACK/bin/imggrabber -m "$MODEL" -r "$SNAP_RES" > $jpg 2>/dev/null
-      photo_upload "$jpg" "$stamp-0$i-$CAM_NAME.jpg" "$(date +%Y-%m-%d)" &
+    [ $((now - burst)) -ge 60 ] || continue  # this minute's photos are already handled
+    burst=$now
+    # 1: from the ring (just before the report) or grabbed now. Uploads run in
+    # the background so a slow uplink never delays the next photo.
+    if [ "$RING_SECS" -gt 0 ] && pick_ring_frame; then
+      t=$PICKED_T; jpg=$PICKED
+    else
+      t=$(date +%s); jpg=/tmp/drive_upload-$t.jpg
+      grab "$jpg"
+    fi
+    photo_upload "$jpg" "$(date -d "@$t" +%Y%m%d-%H%M%S)-01-$CAM_NAME.jpg" "$(date -d "@$t" +%Y-%m-%d)" &
+    # 2..SNAP_MAX: every SNAP_EVERY seconds while the camera is still recording.
+    i=2
+    while [ $i -le $SNAP_MAX ]; do
+      sleep $SNAP_EVERY
+      recording || break
+      t=$(date +%s); jpg=/tmp/drive_upload-$t.jpg
+      grab "$jpg"
+      photo_upload "$jpg" "$(date -d "@$t" +%Y%m%d-%H%M%S)-0$i-$CAM_NAME.jpg" "$(date -d "@$t" +%Y-%m-%d)" &
       i=$((i + 1))
-      [ $i -le $SNAP_COUNT ] && sleep $SNAP_EVERY
     done
   done
+}
+
+# No watermark: it slows the grab a lot (camera 2: ~20 s), and the camera's own
+# time overlay (TIME_OSD) is in the frame anyway.
+grab() { $HACK/bin/imggrabber -m "$MODEL" -r "$SNAP_RES" > "$1" 2>/dev/null; }
+
+recording() {  # the recorder wrote to its current clip in the last 5 s
+  f=$REC/tmp.mp4.tmp
+  [ -f $f ] && [ $(( $(date +%s) - $(date -r $f +%s) )) -le 5 ]
+}
+
+ring_loop() {  # one small photo a second, the last RING_SECS kept (RAM)
+  mkdir -p $RING
+  while true; do
+    t=$(date +%s)
+    $HACK/bin/imggrabber -m "$MODEL" -r low > $RING/$t.tmp 2>/dev/null && mv $RING/$t.tmp $RING/$t.jpg
+    ls $RING | grep '\.jpg$' | sort > $RING.list
+    n=$(grep -c . $RING.list)
+    [ "$n" -gt "$RING_SECS" ] && sed -n "1,$((n - RING_SECS))p" $RING.list | while read -r f; do rm -f "$RING/$f"; done
+    sleep 1
+  done
+}
+
+# Picks the ring photo most unlike the rest (JPEG size far from the median: a
+# person in an otherwise still scene changes it). Sets PICKED and PICKED_T.
+pick_ring_frame() {
+  best=$(cd $RING 2>/dev/null && ls -l *.jpg 2>/dev/null | awk '{print $5, $NF}' | sort -n |
+    awk '{s[NR]=$1; n[NR]=$2} END {if (NR < 3) exit; m=s[int((NR+1)/2)]; bd=-1;
+         for (i=1; i<=NR; i++) {d=s[i]-m; if (d<0) d=-d; if (d>bd) {bd=d; b=n[i]}} print b}')
+  [ -n "$best" ] || return 1
+  PICKED_T=${best%.jpg}
+  PICKED=/tmp/drive_upload-$PICKED_T.jpg
+  cp "$RING/$best" "$PICKED" 2>/dev/null
 }
 
 photo_upload() {  # $1 file, $2 Drive name, $3 day
   if token photo && folder "$3" && upload "$1" "$2" image/jpeg; then
     report "$FILE_ID" "$2" photo
     log photo "uploaded $2"
+    rm -f "$1"
   else
-    log photo "upload of $2 failed"
+    log photo "upload of $2 failed; will retry"
+    mkdir -p $PHOTO_QUEUE && mv "$1" "$PHOTO_QUEUE/$2"
   fi
-  rm -f "$1"
+}
+
+retry_photos() {  # clip loop: photos whose upload failed earlier
+  for f in $PHOTO_QUEUE/*.jpg; do
+    [ -f "$f" ] || return
+    n=${f##*/}
+    if token photo && folder "${n:0:4}-${n:4:2}-${n:6:2}" && upload "$f" "$n" image/jpeg; then
+      report "$FILE_ID" "$n" photo
+      log photo "uploaded $n (retry)"
+      rm -f "$f"
+    else
+      return
+    fi
+  done
 }
 
 # --- Main --------------------------------------------------------------------
@@ -227,9 +294,11 @@ if [ ! -s $LAST ]; then
 fi
 
 ( while true; do motion_watch; sleep 10; done ) &
+[ "$RING_SECS" -gt 0 ] && ring_loop &
 
 while true; do
   clip_pass
   after_pass
+  retry_photos
   sleep $PASS_EVERY
 done

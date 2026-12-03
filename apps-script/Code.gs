@@ -39,9 +39,10 @@ const ROOT_FOLDER_NAME = 'YiCam';
 const FOLDER_MIME = 'application/vnd.google-apps.folder';
 const DAY_RE = /^(\d{4})-(\d{2})-(\d{2})$/;
 
-const NOTIFY_QUIET_MS = 60 * 1000;          // send once no photo arrived for this long
+const NOTIFY_QUIET_MS = 150 * 1000;         // send once nothing arrived for this long (clips come ~1-2 min after motion)
 const NOTIFY_MAX_WAIT_MS = 5 * 60 * 1000;   // ...or at most this long after the first one
 const NOTIFY_MAX_PHOTOS = 10;               // attachments per email
+const NOTIFY_MAX_CLIPS = 10;                // clip links per email
 const NOTIFY_MAX_BYTES = 20 * 1024 * 1024;  // Gmail allows 25 MB per message
 const NOTIFY_COOLDOWN_DEFAULT_MIN = 60;     // no emails for this long after one is sent
 
@@ -135,7 +136,7 @@ function handleSaved_(body) {
     if (f.kind !== 'video' && (!newest || name > newest.name)) newest = { id: f.id, name: name };
     if (live) liveFolder = f.folder;
     try {
-      if (f.kind === 'video') noteVideo_(f.id, name);
+      if (f.kind === 'video') noteVideo_(f.id, name, f.folder);
       else if (!live) queueNotification_(f.id, name, f.folder);  // live-view frames never email
       n++;
     } catch (err) {
@@ -152,7 +153,7 @@ function handleSaved_(body) {
  * Opened by you (deployment "Only myself", signed in): the control page.
  * Anyone else, e.g. the bridge's own deployment opened anonymously: a health check.
  */
-const CODE_VERSION = '0.9.0';
+const CODE_VERSION = '0.10.0';
 
 function doGet(e) {
   // ?diag=1: why the control page does or doesn't open. Only yes/no answers,
@@ -645,7 +646,7 @@ function sendNotification() {
   const st = withLock_(() => {
     deleteTriggers_('sendNotification');  // one-time triggers linger after firing
     const s = JSON.parse(props.getProperty('NOTIFY_STATE') || 'null');
-    if (!s || !s.photos.length) {
+    if (!s || (!s.photos.length && !(s.clips && s.clips.length))) {
       props.deleteProperty('NOTIFY_STATE');
       return null;
     }
@@ -691,17 +692,31 @@ function queueNotification_(fileId, name, dayId) {
 }
 
 /**
- * A video clip was uploaded. If its event's email hasn't gone out yet, it is
- * mentioned there; otherwise it just appears in the day folder (clips arrive
- * a minute or two after motion stops, often after the email).
+ * A video clip was uploaded. Clips are the reliable record of brief motion
+ * (the cameras keep a few seconds from before they report motion; a photo
+ * taken at the report often shows an empty scene), so the email links each
+ * clip, and a clip alone starts an email when no photo did.
  */
-function noteVideo_(fileId, name) {
+function noteVideo_(fileId, name, dayId) {
   const props = PropertiesService.getScriptProperties();
   if (!props.getProperty('NOTIFY_EMAIL')) return;
   withLock_(() => {
-    const st = JSON.parse(props.getProperty('NOTIFY_STATE') || 'null');
-    if (!st) return;
+    const now = Date.now();
+    let st = JSON.parse(props.getProperty('NOTIFY_STATE') || 'null');
+    if (!st) {
+      const lastSent = Number(props.getProperty('NOTIFY_LAST_SENT') || 0);
+      if (lastSent && now - lastSent < cooldownMs_(props)) return;  // inside the cooldown
+      st = { photos: [], total: 0, first: now, scheduled: false };
+    }
+    st.clips = st.clips || [];
+    if (st.clips.length < NOTIFY_MAX_CLIPS) st.clips.push({ id: fileId, name: name });
     st.videos = (st.videos || 0) + 1;
+    st.last = now;
+    if (dayId) st.dayId = st.dayId || dayId;
+    if (!st.scheduled) {
+      scheduleNotification_(NOTIFY_QUIET_MS + 5000);
+      st.scheduled = true;
+    }
     props.setProperty('NOTIFY_STATE', JSON.stringify(st));
   });
 }
@@ -749,17 +764,26 @@ function sendNotificationEmail_(st, isTest) {
   const when = start === end ? start : start + '–' + end;
   const day = Utilities.formatDate(new Date(st.first), tz, 'EEE d MMM');
   const plural = st.total === 1 ? 'photo' : 'photos';
-  const subject = (isTest ? '[Test] ' : '') + 'YiCam: motion at ' + when + ' (' + st.total + ' ' + plural + ')';
+  const nClips = st.videos || 0;
+  const counts = [st.total ? st.total + ' ' + plural : '',
+                  nClips ? nClips + ' ' + (nClips === 1 ? 'clip' : 'clips') : ''].filter(Boolean).join(', ');
+  const subject = (isTest ? '[Test] ' : '') + 'YiCam: motion at ' + when + ' (' + counts + ')';
+  const clipLinks = (st.clips || []).map(c => {
+    const m = /^(\d{4})(\d{2})(\d{2})-(\d{2})(\d{2})(\d{2})(?:-([a-z][a-z0-9]{1,11}))?/.exec(c.name);
+    const label = m ? m[4] + ':' + m[5] + ':' + m[6] + (m[7] ? ' · ' + m[7] : '') : c.name;
+    return '<li><a href="https://drive.google.com/file/d/' + encodeURIComponent(c.id) + '/view">' +
+      label + '</a></li>';
+  }).join('');
   const folderUrl = 'https://drive.google.com/drive/folders/' + encodeURIComponent(st.dayId);
   const missing = st.total - blobs.length;
   const suppressed = isTest ? 0 : Number(props.getProperty('NOTIFY_SUPPRESSED') || 0);
   const cooldownMin = Math.round(cooldownMs_(props) / 60000);
   const html =
-    '<p>Motion on <b>' + day + '</b>, ' + when + ': ' + st.total + ' ' + plural + ' saved to Drive.</p>' +
-    (blobs.length ? '<p>' + blobs.length + ' attached.' +
-      (missing > 0 ? ' ' + missing + ' more in the folder.' : '') + '</p>' : '<p>The photos could not be attached.</p>') +
-    (st.videos ? '<p>' + st.videos + ' video ' + (st.videos === 1 ? 'clip' : 'clips') +
-      ' uploaded to the folder; more may follow.</p>' : '') +
+    '<p>Motion on <b>' + day + '</b>, ' + when + ': ' + counts + ' saved to Drive.</p>' +
+    (clipLinks ? '<p><b>Video clips</b> (they show brief motion best):</p><ul>' + clipLinks + '</ul>' +
+      (nClips > (st.clips || []).length ? '<p>More clips in the folder.</p>' : '') : '') +
+    (st.total ? (blobs.length ? '<p>' + blobs.length + ' ' + (blobs.length === 1 ? 'photo' : 'photos') + ' attached.' +
+      (missing > 0 ? ' ' + missing + ' more in the folder.' : '') + '</p>' : '<p>The photos could not be attached.</p>') : '') +
     (suppressed ? '<p>Since the previous email, ' + suppressed + ' more ' + (suppressed === 1 ? 'photo was' : 'photos were') +
       ' saved without an email.</p>' : '') +
     '<p><a href="' + folderUrl + '">Open today\'s folder in Drive</a></p>' +
