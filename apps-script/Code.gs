@@ -41,6 +41,9 @@ const DAY_RE = /^(\d{4})-(\d{2})-(\d{2})$/;
 
 const NOTIFY_QUIET_MS = 150 * 1000;         // send once nothing arrived for this long (clips come ~1-2 min after motion)
 const NOTIFY_MAX_WAIT_MS = 5 * 60 * 1000;   // ...or at most this long after the first one
+// A pending email older than this lost its trigger (e.g. a Google server error
+// failed the run): drop it so new motion starts a fresh one instead of piling up.
+const NOTIFY_STALE_MS = 15 * 60 * 1000;
 const NOTIFY_MAX_PHOTOS = 10;               // attachments per email
 const NOTIFY_MAX_CLIPS = 10;                // clip links per email
 const NOTIFY_MAX_BYTES = 20 * 1024 * 1024;  // Gmail allows 25 MB per message
@@ -153,7 +156,7 @@ function handleSaved_(body) {
  * Opened by you (deployment "Only myself", signed in): the control page.
  * Anyone else, e.g. the bridge's own deployment opened anonymously: a health check.
  */
-const CODE_VERSION = '0.10.0';
+const CODE_VERSION = '0.10.1';
 
 function doGet(e) {
   // ?diag=1: why the control page does or doesn't open. Only yes/no answers,
@@ -669,7 +672,7 @@ function queueNotification_(fileId, name, dayId) {
   if (!props.getProperty('NOTIFY_EMAIL')) return;
   withLock_(() => {
     const now = Date.now();
-    let st = JSON.parse(props.getProperty('NOTIFY_STATE') || 'null');
+    let st = pendingNotification_(props, now);
     if (!st) {
       // New event. Inside the cooldown: no email, just count it for the next one.
       const lastSent = Number(props.getProperty('NOTIFY_LAST_SENT') || 0);
@@ -702,7 +705,7 @@ function noteVideo_(fileId, name, dayId) {
   if (!props.getProperty('NOTIFY_EMAIL')) return;
   withLock_(() => {
     const now = Date.now();
-    let st = JSON.parse(props.getProperty('NOTIFY_STATE') || 'null');
+    let st = pendingNotification_(props, now);
     if (!st) {
       const lastSent = Number(props.getProperty('NOTIFY_LAST_SENT') || 0);
       if (lastSent && now - lastSent < cooldownMs_(props)) return;  // inside the cooldown
@@ -719,6 +722,16 @@ function noteVideo_(fileId, name, dayId) {
     }
     props.setProperty('NOTIFY_STATE', JSON.stringify(st));
   });
+}
+
+function pendingNotification_(props, now) {
+  const st = JSON.parse(props.getProperty('NOTIFY_STATE') || 'null');
+  if (st && now - st.first > NOTIFY_STALE_MS) {
+    console.warn('Dropping a pending email from ' + new Date(st.first) + ': its trigger was lost');
+    props.deleteProperty('NOTIFY_STATE');
+    return null;
+  }
+  return st;
 }
 
 function scheduleNotification_(ms) {

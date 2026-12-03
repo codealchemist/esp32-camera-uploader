@@ -273,6 +273,7 @@ photo_worker() {  # uploads queued photos, oldest first, one at a time
     for f in $PHOTO_QUEUE/*.jpg; do
       [ -f "$f" ] || break
       n=${f##*/}
+      [ -s "$f" ] || { rm -f "$f"; log photo "dropped empty $n"; continue; }
       if token photo && folder "${n:0:4}-${n:4:2}-${n:6:2}" && upload "$f" "$n" image/jpeg; then
         report "$FILE_ID" "$n" photo
         log photo "uploaded $n"
