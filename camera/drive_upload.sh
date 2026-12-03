@@ -24,7 +24,10 @@ REC=/tmp/sd/record
 LOG=/tmp/drive_upload.log
 PASS_EVERY=20        # seconds between looks at the record folder
 MAX_TRIES=5          # a clip that fails this many passes in a row is skipped
-SNAP_GAP=60          # at most one motion photo per this many seconds
+SNAP_GAP=60          # at most one motion photo burst per this many seconds
+SNAP_COUNT=2         # photos per motion start, SNAP_EVERY seconds apart
+SNAP_EVERY=2
+SNAP_RES=high        # conf may set low: camera 2 needs ~15 s for high, ~1 s for low
 
 if [ -d /tmp/sd/yi-hack-v5 ]; then
   P=/tmp/sd/yi-hack-v5
@@ -189,10 +192,17 @@ motion_watch() {
     last_snap=$now
     # Grab the photo right away; upload it in the background so the next
     # motion message is read on time even while the camera's uplink is busy.
-    stamp=$(date +%Y%m%d-%H%M%S)
-    jpg=/tmp/drive_upload-$stamp.jpg
-    $HACK/bin/imggrabber -m "$MODEL" -r high -w > $jpg 2>/dev/null
-    photo_upload "$jpg" "$stamp-01-$CAM_NAME.jpg" "$(date +%Y-%m-%d)" &
+    # No watermark: it slows the grab a lot, and the camera's own time overlay
+    # (TIME_OSD) is in the frame anyway.
+    i=1
+    while [ $i -le $SNAP_COUNT ]; do
+      stamp=$(date +%Y%m%d-%H%M%S)
+      jpg=/tmp/drive_upload-$stamp-$i.jpg
+      $HACK/bin/imggrabber -m "$MODEL" -r "$SNAP_RES" > $jpg 2>/dev/null
+      photo_upload "$jpg" "$stamp-0$i-$CAM_NAME.jpg" "$(date +%Y-%m-%d)" &
+      i=$((i + 1))
+      [ $i -le $SNAP_COUNT ] && sleep $SNAP_EVERY
+    done
   done
 }
 
