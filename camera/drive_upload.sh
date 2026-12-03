@@ -34,7 +34,9 @@ SNAP_RES=high        # conf may set low: camera 2 needs ~15 s for high, ~1 s for
 # The cameras report motion a few seconds late; a quick pass is often over by then.
 RING_SECS=0
 RING=/tmp/drive_upload-ring
-PHOTO_QUEUE=/tmp/sd/drive_upload_photos   # photos whose upload failed, retried later
+# Photos wait here (card: survives a restart) and one worker uploads them one at
+# a time. Parallel uploads overload camera 2 (load 13, TLS requests time out).
+PHOTO_QUEUE=/tmp/sd/drive_upload_photos
 
 if [ -d /tmp/sd/yi-hack-v5 ]; then
   P=/tmp/sd/yi-hack-v5
@@ -211,7 +213,7 @@ motion_watch() {
       t=$(date +%s); jpg=/tmp/drive_upload-$t.jpg
       grab "$jpg"
     fi
-    photo_upload "$jpg" "$(date -d "@$t" +%Y%m%d-%H%M%S)-01-$CAM_NAME.jpg" "$(date -d "@$t" +%Y-%m-%d)" &
+    photo_queue "$jpg" "$(date -d "@$t" +%Y%m%d-%H%M%S)-01-$CAM_NAME.jpg"
     # 2..SNAP_MAX: every SNAP_EVERY seconds while the camera is still recording.
     i=2
     while [ $i -le $SNAP_MAX ]; do
@@ -219,7 +221,7 @@ motion_watch() {
       recording || break
       t=$(date +%s); jpg=/tmp/drive_upload-$t.jpg
       grab "$jpg"
-      photo_upload "$jpg" "$(date -d "@$t" +%Y%m%d-%H%M%S)-0$i-$CAM_NAME.jpg" "$(date -d "@$t" +%Y-%m-%d)" &
+      photo_queue "$jpg" "$(date -d "@$t" +%Y%m%d-%H%M%S)-0$i-$CAM_NAME.jpg"
       i=$((i + 1))
     done
   done
@@ -258,28 +260,30 @@ pick_ring_frame() {
   cp "$RING/$best" "$PICKED" 2>/dev/null
 }
 
-photo_upload() {  # $1 file, $2 Drive name, $3 day
-  if token photo && folder "$3" && upload "$1" "$2" image/jpeg; then
-    report "$FILE_ID" "$2" photo
-    log photo "uploaded $2"
-    rm -f "$1"
-  else
-    log photo "upload of $2 failed; will retry"
-    mkdir -p $PHOTO_QUEUE && mv "$1" "$PHOTO_QUEUE/$2"
-  fi
+photo_queue() {  # $1 file, $2 Drive name: hand it to photo_worker
+  [ -s "$1" ] || { rm -f "$1"; log photo "grab failed (empty photo)"; return; }
+  mkdir -p $PHOTO_QUEUE
+  # Copy under a hidden name, then rename: the worker never sees half a file.
+  mv "$1" "$PHOTO_QUEUE/.$2" && mv "$PHOTO_QUEUE/.$2" "$PHOTO_QUEUE/$2"
 }
 
-retry_photos() {  # clip loop: photos whose upload failed earlier
-  for f in $PHOTO_QUEUE/*.jpg; do
-    [ -f "$f" ] || return
-    n=${f##*/}
-    if token photo && folder "${n:0:4}-${n:4:2}-${n:6:2}" && upload "$f" "$n" image/jpeg; then
-      report "$FILE_ID" "$n" photo
-      log photo "uploaded $n (retry)"
-      rm -f "$f"
-    else
-      return
-    fi
+photo_worker() {  # uploads queued photos, oldest first, one at a time
+  while true; do
+    wait_s=3
+    for f in $PHOTO_QUEUE/*.jpg; do
+      [ -f "$f" ] || break
+      n=${f##*/}
+      if token photo && folder "${n:0:4}-${n:4:2}-${n:6:2}" && upload "$f" "$n" image/jpeg; then
+        report "$FILE_ID" "$n" photo
+        log photo "uploaded $n"
+        rm -f "$f"
+      else
+        log photo "upload of $n failed; will retry"
+        wait_s=30
+        break
+      fi
+    done
+    sleep $wait_s
   done
 }
 
@@ -295,10 +299,10 @@ fi
 
 ( while true; do motion_watch; sleep 10; done ) &
 [ "$RING_SECS" -gt 0 ] && ring_loop &
+photo_worker &
 
 while true; do
   clip_pass
   after_pass
-  retry_photos
   sleep $PASS_EVERY
 done
