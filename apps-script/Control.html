@@ -297,7 +297,7 @@ function buildCard(c) {
   const name = el('div', 'badge l');
   const info = el('div', 'badge r');
   const play = el('button', 'play', ICON.play); play.title = 'Watch live'; play.setAttribute('aria-label', 'Watch ' + c.name + ' live');
-  const spin = el('div', 'spin');
+  const spin = el('div', 'spin'); spin.setAttribute('role', 'status'); spin.setAttribute('aria-label', 'Connecting');
   const msg = el('div', 'msg');
   const bar = el('div', 'bar');
   const bStop = el('button', '', ICON.stop); bStop.title = 'Stop';
@@ -378,13 +378,13 @@ function updateCard(cid) {
     k.name.innerHTML = '<span class="rec"></span>LIVE ' + Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0');
   } else k.name.textContent = c.name;
   if (!k.editing && k.tn.textContent !== c.name) { k.tn.textContent = c.name; k.bRen.setAttribute('aria-label', 'Rename ' + c.name); }
-  // Center/bottom message.
+  // Bottom message, only when not live: while connecting, the spinner says it
+  // and the controls take that space.
   let m = '';
-  if (live && !playing) m = S.note || 'Connecting…';
-  else if (!live && k.note && Date.now() < k.noteUntil) m = k.note;
+  if (!live && k.note && Date.now() < k.noteUntil) m = k.note;
   else if (!live && !on) m = GW ? 'Live view unavailable: the gateway is offline' : 'Live view: no gateway yet';
   else if (!live && !qs.length) m = 'This camera has no live stream on the gateway';
-  k.msg.textContent = m; k.msg.hidden = !m || playing;
+  k.msg.textContent = m; k.msg.hidden = !m;
   // Sound: only when the stream carries audio.
   const hasAudio = playing && S.ms.getAudioTracks().length > 0;
   k.bMute.disabled = !hasAudio;
@@ -503,7 +503,7 @@ async function startLive(cid, q, retry) {
   const prev = LIVE[cid];
   stopLive(cid, true);
   const k = CARD[cid];
-  const S = LIVE[cid] = { cid, q, state: 'connecting', ms: new MediaStream(), retries: retry ? prev.retries : 0, note: retry ? 'Reconnecting…' : 'Connecting…' };
+  const S = LIVE[cid] = { cid, q, state: 'connecting', ms: new MediaStream(), retries: retry ? prev.retries : 0 };
   const pc = S.pc = new RTCPeerConnection({ iceServers: [{ urls: 'stun:stun.l.google.com:19302' }] });
   pc.addTransceiver('video', { direction: 'recvonly' });
   pc.addTransceiver('audio', { direction: 'recvonly' });
@@ -516,7 +516,7 @@ async function startLive(cid, q, retry) {
   pc.onconnectionstatechange = () => {
     if (LIVE[cid] !== S) return;
     const st = pc.connectionState;
-    if (st === 'connected') { clearTimeout(S.dropT); S.retries = 0; S.note = 'Starting video…'; updateCard(cid); }
+    if (st === 'connected') { clearTimeout(S.dropT); S.retries = 0; }
     else if (st === 'disconnected') { clearTimeout(S.dropT); S.dropT = setTimeout(() => lost(cid, S), 6000); }
     else if (st === 'failed') lost(cid, S);
   };
@@ -539,7 +539,6 @@ async function startLive(cid, q, retry) {
       if (LIVE[cid] !== S) return;
       if (!a) continue;
       if (a.error) return fail(cid, a.error);
-      S.note = 'Connecting to the camera…'; updateCard(cid);
       await pc.setRemoteDescription({ type: 'answer', sdp: a.sdp });
       return;
     }
@@ -550,7 +549,7 @@ async function startLive(cid, q, retry) {
 }
 function lost(cid, S) {  // the connection dropped: try again a few times
   if (LIVE[cid] !== S) return;
-  if (S.retries < 3) { S.retries++; const n = S.retries; setTimeout(() => { if (LIVE[cid] === S) startLive(cid, S.q, true); }, 1500 * n); S.note = 'Connection lost, reconnecting…'; S.state = 'connecting'; updateCard(cid); }
+  if (S.retries < 3) { S.retries++; const n = S.retries; setTimeout(() => { if (LIVE[cid] === S) startLive(cid, S.q, true); }, 1500 * n); S.state = 'connecting'; updateCard(cid); }
   else fail(cid, 'Could not connect: this network may block a direct connection to home.');
 }
 function fail(cid, text) { stopLive(cid); flash(cid, text); }
