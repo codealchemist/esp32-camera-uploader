@@ -28,7 +28,7 @@ ETC=/etc/yicam-live
 SVC_USER=yicam-live
 
 [ "$(id -u)" = 0 ] || { echo "Run it with sudo: sudo $0"; exit 1; }
-[ -f "$HERE/yicam-live-relay.py" ] || { echo "yicam-live-relay.py must be next to setup.sh"; exit 1; }
+[ -s "$HERE/yicam-live-relay.py" ] || { echo "yicam-live-relay.py must be next to setup.sh (missing or empty: copy the folder again)"; exit 1; }
 case "$(uname -m)" in
   armv6l) ASSET=go2rtc_linux_armv6; SHA=$GO2RTC_SHA256_armv6 ;;
   *) echo "This script is set up for the Pi Zero W (armv6l); this is $(uname -m)."; exit 1 ;;
@@ -47,7 +47,8 @@ ask_secret() {  # ask_secret VAR "Question"   (not shown, not in shell history)
 
 # --- Settings ----------------------------------------------------------------
 KEEP=n
-if [ -f $ETC/relay.conf ] && [ -f $ETC/go2rtc.yaml ]; then
+# -s: a halt in the middle of an earlier run can leave empty files.
+if [ -s $ETC/relay.conf ] && [ -s $ETC/go2rtc.yaml ]; then
   ask KEEP "Settings already saved. Keep them? (y/n)" y
 fi
 ask AUDIO "Camera sound: install ffmpeg to convert it (about 100 MB)? (y/n)" y
@@ -103,6 +104,7 @@ else
   rm -f "$TMP"
 fi
 install -m 755 "$HERE/yicam-live-relay.py" $OPT/yicam-live-relay.py
+sync
 
 # --- Config ------------------------------------------------------------------
 install -d -m 750 -o root -g $SVC_USER $ETC
@@ -126,7 +128,7 @@ if e["KEEP"] == "y":
         if "=" in line:
             k, v = line.rstrip("\n").split("=", 1)
             relay[k] = v
-    if os.path.exists(camf):
+    if os.path.exists(camf) and os.path.getsize(camf):
         cams = json.load(open(camf))
     else:  # first version: streams cam1/cam2 in go2rtc.yaml, no cameras.json
         cams = []
@@ -193,6 +195,7 @@ unset TOKEN CAM1_PW CAM2_PW CAM3_PW
 chown root:root $ETC/cameras.json; chmod 600 $ETC/cameras.json
 chown root:$SVC_USER $ETC/go2rtc.yaml $ETC/relay.conf
 chmod 640 $ETC/go2rtc.yaml $ETC/relay.conf
+sync
 
 # --- Services ----------------------------------------------------------------
 echo; echo "== Services"
