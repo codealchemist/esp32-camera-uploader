@@ -1,0 +1,169 @@
+#!/bin/sh
+# live_gateway.sh: live video straight from the camera to the control page, for a
+# camera that has no Pi gateway on its network. Only for yi-hack-Allwinner-v2,
+# which comes with go2rtc. Needs LIVE=yes in etc/drive_upload.conf, and
+# RTSP_AUDIO=ulaw in etc/system.conf for sound (browsers take G.711 as it is; the
+# camera's AAC would need a converter it has no memory for).
+#
+# It does what the Pi's relay does (pi/yicam-live-relay.py): checks in with the
+# Apps Script (action=rtc_poll), hands a viewer's WebRTC offer to go2rtc and posts
+# the answer back (action=rtc_answer). The video then goes directly to the viewer,
+# encrypted. go2rtc takes a third of the camera's free memory, so it only runs
+# while someone watches.
+#
+# In drive_upload.conf:
+#   LIVE=yes         turns this on
+#   LIVE_AUDIO=no    video only (default yes)
+#   LIVE_ID=cam3     camera id on the page (default: CAM_NAME without "yi")
+# Log: /tmp/live_gateway.log (RAM)
+
+P=/tmp/sd/yi-hack
+[ -f $P/script/env.sh ] && [ -x $P/bin/go2rtc ] || exit 1
+. $P/script/env.sh
+CONF=$P/etc/drive_upload.conf
+[ -f $CONF ] && . $CONF
+[ "$LIVE" = yes ] && [ -n "$SCRIPT_URL" ] && [ -n "$TOKEN" ] || exit 0
+export TZ="${LOCAL_TZ:-UTC0}"
+ID=${LIVE_ID:-${CAM_NAME#yi}}
+VERSION=cam-1.0
+POLL_IDLE=12     # seconds between check-ins; the page calls a gateway offline after 60
+POLL_HOT=2       # ...while a control page is open
+VIEWER_GONE=30   # stop go2rtc after this long without viewers
+API=http://127.0.0.1:1984
+YAML=/tmp/live_gateway.yaml
+LOG=/tmp/live_gateway.log
+W=/tmp/live_gateway  # work files; also the lock
+CURL="$P/bin/curl -sS --connect-timeout 10"
+JQ=$P/bin/jq
+PID=""
+
+mkdir $W 2>/dev/null || exit 0  # already running
+
+log() {
+  echo "$(date '+%m-%d %H:%M:%S') $1" >> $LOG
+  if [ "$(grep -c . $LOG)" -gt 200 ]; then tail -n 100 $LOG > $LOG.t && mv $LOG.t $LOG; fi
+}
+
+script() {  # $1 action, $2 file with the JSON body; the URL (token) stays out of argv
+  echo "url = \"$SCRIPT_URL?token=$TOKEN&action=$1\"" |
+    $CURL --cacert $P/etc/ssl/cacert.pem -m 30 -L -K - -H 'Content-Type: application/json' -d @$2 2>/dev/null
+}
+
+urlenc() { printf '%s\n' "$1" | $JQ -Rr @uri; }
+conf() { sed -n "s/^$1=//p" $P/etc/system.conf; }
+
+write_yaml() {
+  media="#backchannel=0"
+  [ "$LIVE_AUDIO" = no ] && media="$media#media=video"
+  u=$(conf USERNAME)
+  [ -n "$u" ] && auth="$(urlenc "$u"):$(urlenc "$(conf PASSWORD)")@" || auth=""
+  port=$(conf RTSP_PORT)
+  ( umask 077; cat > $YAML <<E
+streams:
+  ${ID}_sd: "rtsp://${auth}127.0.0.1:${port:-554}/ch0_1.h264$media"
+api:
+  listen: "127.0.0.1:1984"
+rtsp:
+  listen: ""
+srtp:
+  listen: ""
+webrtc:
+  listen: ":8555"
+  ice_servers:
+    - urls: ["stun:stun.l.google.com:19302"]
+  candidates:
+    - "stun:8555"
+E
+  )
+}
+
+running() { [ -n "$PID" ] && grep -q "^State:.[^Z]" /proc/$PID/status 2>/dev/null; }  # Z: crashed
+
+viewers() {  # empty when go2rtc doesn't answer
+  $CURL -m 5 $API/api/streams 2>/dev/null | $JQ '[.[].consumers//[]|length]|add' 2>/dev/null
+}
+
+start_video() {
+  running && return 0
+  write_yaml
+  GOMEMLIMIT=14MiB GOGC=50 $P/bin/go2rtc -c $YAML > $W/go2rtc.log 2>&1 < /dev/null &
+  PID=$!
+  echo 1000 > /proc/$PID/oom_score_adj  # out of memory: stop this, not the recorder
+  i=0
+  while [ -z "$(viewers)" ]; do
+    i=$((i + 1))
+    if [ $i -gt 15 ] || ! running; then
+      log "go2rtc didn't start"
+      stop_video
+      return 1
+    fi
+    sleep 1
+  done
+  LAST_VIEW=$(date +%s)
+}
+
+stop_video() {
+  running && kill $PID 2>/dev/null
+  wait $PID 2>/dev/null
+  PID=""
+  rm -f $YAML
+}
+
+handle() {  # one offer, in $W/offer: {id, cam, sdp}
+  id=$($JQ -r '.id // empty' $W/offer)
+  t0=$(date +%s)
+  rm -f $W/sdp
+  if [ "$($JQ -r .cam $W/offer)" = "${ID}_sd" ] && start_video; then
+    $JQ -c '{type: "offer", sdp: .sdp}' $W/offer > $W/to_go2rtc
+    $CURL -m 20 -H 'Content-Type: application/json' -d @$W/to_go2rtc \
+      "$API/api/webrtc?src=${ID}_sd" -o $W/sdp 2>/dev/null
+    LAST_VIEW=$(date +%s)
+  fi
+  if [ -n "$($JQ -r '.sdp // empty' $W/sdp 2>/dev/null)" ]; then
+    $JQ -c --arg id "$id" '{id: $id, sdp: .sdp}' $W/sdp > $W/answer
+    log "answered a viewer in $(($(date +%s) - t0))s"
+  else
+    echo "{\"id\":\"$id\",\"error\":\"The camera couldn't start its live video.\"}" > $W/answer
+    log "no answer from go2rtc"
+  fi
+  script rtc_answer $W/answer > /dev/null
+}
+
+trap 'stop_video; rm -rf $W; exit 0' INT TERM
+log "started ($ID, $VERSION)"
+echo "{\"gw\":\"$ID\",\"cams\":[\"${ID}_sd\"],\"v\":\"$VERSION\"}" > $W/hello
+fails=0
+while true; do
+  delay=$POLL_IDLE
+  script rtc_poll $W/hello > $W/poll
+  if [ "$($JQ -r .ok $W/poll 2>/dev/null)" = true ]; then
+    [ $fails -ge 3 ] && log "check-ins working again"
+    fails=0
+    [ "$($JQ -r .hot $W/poll)" = true ] && delay=$POLL_HOT
+    n=$($JQ '.offers | length' $W/poll)
+    i=0
+    while [ $i -lt ${n:-0} ]; do
+      $JQ -c ".offers[$i]" $W/poll > $W/offer
+      handle
+      i=$((i + 1))
+    done
+  else
+    fails=$((fails + 1))
+    [ $fails = 3 ] && log "check-ins failing: $(tr -d '\n' < $W/poll | cut -c1-80)"
+    [ $fails -ge 3 ] && delay=30
+  fi
+  if [ -n "$PID" ]; then
+    now=$(date +%s)
+    v=$(viewers)
+    if ! running; then
+      log "go2rtc stopped by itself"
+      stop_video
+    elif [ "${v:-0}" -gt 0 ]; then
+      LAST_VIEW=$now
+    elif [ $((now - LAST_VIEW)) -ge $VIEWER_GONE ]; then
+      log "no viewers: video off"
+      stop_video
+    fi
+  fi
+  sleep $delay
+done

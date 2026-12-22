@@ -230,13 +230,17 @@ function showView(v) {
 document.querySelectorAll('.tabs button').forEach(b => b.onclick = () => showView(b.dataset.view));
 
 // --- Cameras -------------------------------------------------------------------
-let CAMS = [], GW = null, NOW_SKEW = 0;
+let CAMS = [], GWS = {}, NOW_SKEW = 0;  // GWS: live gateways, 'pi' or a camera id
 const CARD = {};    // camera id -> {root, stage, img, video, ...}
 const LIVE = {};    // camera id -> live session
 const MEDIA = {};   // photo data URLs already loaded
 
-function gwOnline() { return !!GW && GW.seenAgoMs < 60000; }
-function streamsOf(cid) { return (GW && GW.cams || []).filter(s => s === cid || s.indexOf(cid + '_') === 0); }
+function isOn(g) { return !!g && g.seenAgoMs < 60000; }
+// A camera that streams by itself is served by its own gateway while that is online.
+function gwOf(cid) { return isOn(GWS[cid]) || !streamsIn(GWS.pi, cid).length ? GWS[cid] || GWS.pi : GWS.pi; }
+function gwOnline(cid) { return isOn(gwOf(cid)); }
+function streamsOf(cid) { return streamsIn(gwOf(cid), cid); }
+function streamsIn(g, cid) { return (g && g.cams || []).filter(s => s === cid || s.indexOf(cid + '_') === 0); }
 function qualitiesOf(cid) {
   const ss = streamsOf(cid), q = [];
   if (ss.indexOf(cid + '_sd') >= 0) q.push('sd');
@@ -254,7 +258,7 @@ function streamName(cid, q) { return q ? cid + '_' + q : cid; }
 async function refreshCams() {
   try {
     const r = await run('ui_cameras');
-    GW = r.gw; NOW_SKEW = r.now - Date.now();
+    GWS = r.gws || {}; NOW_SKEW = r.now - Date.now();
     CAMS = r.cams;
     renderPill();
     renderCams();
@@ -263,14 +267,15 @@ async function refreshCams() {
   } catch (e) { err('Could not load the cameras: ' + (e.message || e)); }
 }
 function renderPill() {
-  const on = gwOnline();
+  const ids = Object.keys(GWS), on = ids.some(id => isOn(GWS[id]));
   const open = $('pill').classList.contains('open');
   $('pill').className = 'pill ' + (on ? 'on' : 'off') + (open ? ' open' : '');
   // Compact: one word; tap for the details.
   $('pillT').textContent = on ? 'Live' : 'Offline';
-  const d = !GW ? 'never seen' : on ? 'checked in ' + ago(GW.seenAgoMs) : 'offline, last seen ' + ago(GW.seenAgoMs);
-  $('pillD').textContent = 'Live video gateway (the Pi): ' + d;
-  $('pill').title = 'Live video gateway (the Pi): ' + d;
+  const d = 'Live video: ' + (ids.map(id => (id === 'pi' ? 'the Pi' : (CAMS.filter(c => c.id === id)[0] || { name: id }).name) +
+    (isOn(GWS[id]) ? ' checked in ' : ' offline, last seen ') + ago(GWS[id].seenAgoMs)).join(' · ') || 'no gateway seen yet');
+  $('pillD').textContent = d;
+  $('pill').title = d;
 }
 $('pill').onclick = () => { $('pill').classList.toggle('open'); clearTimeout($('pill').t); $('pill').t = setTimeout(() => $('pill').classList.remove('open'), 4000); };
 
@@ -364,7 +369,7 @@ function buildCard(c) {
 function updateCard(cid) {
   const c = CAMS.filter(x => x.id === cid)[0], k = CARD[cid];
   if (!c || !k) return;
-  const S = LIVE[cid], on = gwOnline(), qs = qualitiesOf(cid);
+  const S = LIVE[cid], on = gwOnline(cid), qs = qualitiesOf(cid);
   const live = !!S, playing = live && S.state === 'live';
   k.stage.classList.toggle('live', playing);
   k.play.hidden = live;
@@ -382,7 +387,7 @@ function updateCard(cid) {
   // and the controls take that space.
   let m = '';
   if (!live && k.note && Date.now() < k.noteUntil) m = k.note;
-  else if (!live && !on) m = GW ? 'Live view unavailable: the gateway is offline' : 'Live view: no gateway yet';
+  else if (!live && !on) m = gwOf(cid) ? 'Live view unavailable: ' + (gwOf(cid) === GWS.pi ? 'the gateway' : 'the camera') + ' is offline' : 'Live view: no gateway yet';
   else if (!live && !qs.length) m = 'This camera has no live stream on the gateway';
   k.msg.textContent = m; k.msg.hidden = !m;
   // Sound: only when the stream carries audio.
@@ -497,7 +502,7 @@ async function mediaSrc(id) {
 }
 function flash(cid, text) { const k = CARD[cid]; k.note = text; k.noteUntil = Date.now() + 8000; updateCard(cid); setTimeout(() => updateCard(cid), 8100); }
 
-// --- Live video: WebRTC to the Pi gateway (signaling through the Apps Script) ---
+// --- Live video: WebRTC to the camera's gateway (signaling through the Apps Script) ---
 async function startLive(cid, q, retry) {
   if (q === undefined) q = preferredQ(cid);
   const prev = LIVE[cid];
@@ -542,7 +547,7 @@ async function startLive(cid, q, retry) {
       await pc.setRemoteDescription({ type: 'answer', sdp: a.sdp });
       return;
     }
-    if (LIVE[cid] === S) fail(cid, 'The gateway did not answer. Is the Pi on?');
+    if (LIVE[cid] === S) fail(cid, gwOf(cid) === GWS.pi ? 'The gateway did not answer. Is the Pi on?' : 'The camera did not answer. Try again in a moment.');
   } catch (e) {
     if (LIVE[cid] === S) fail(cid, 'Live video failed: ' + (e && e.message || e));
   }
@@ -642,7 +647,7 @@ document.addEventListener('visibilitychange', () => {
     RESUME = Object.keys(LIVE).filter(cid => document.pictureInPictureElement !== CARD[cid].video);
     RESUME.forEach(cid => stopLive(cid, true));
   } else {
-    refreshCams().then(() => { RESUME.forEach(cid => { if (!LIVE[cid] && gwOnline()) startLive(cid); }); RESUME = []; });
+    refreshCams().then(() => { RESUME.forEach(cid => { if (!LIVE[cid] && gwOnline(cid)) startLive(cid); }); RESUME = []; });
   }
 });
 window.addEventListener('pagehide', () => Object.keys(LIVE).forEach(cid => stopLive(cid, true)));

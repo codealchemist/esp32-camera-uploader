@@ -158,7 +158,7 @@ function handleSaved_(body) {
  * Opened by you (deployment "Only myself", signed in): the control page.
  * Anyone else, e.g. the bridge's own deployment opened anonymously: a health check.
  */
-const CODE_VERSION = '0.15.1';
+const CODE_VERSION = '0.16.0';
 
 function doGet(e) {
   // ?diag=1: why the control page does or doesn't open. Only yes/no answers,
@@ -382,7 +382,7 @@ function ui_timeline(dayId, camId) {
   };
 }
 
-// --- Live video: WebRTC signaling for the Pi gateway --------------------------
+// --- Live video: WebRTC signaling for the gateways ----------------------------
 // The control page leaves a WebRTC offer here (owner only); the Pi's relay
 // picks it up with the TOKEN (action=rtc_poll), gets an answer from go2rtc and
 // posts it back (action=rtc_answer); the page collects it. Then the browser and
@@ -390,6 +390,11 @@ function ui_timeline(dayId, camId) {
 // answer carry each side's certificate fingerprint, so this channel (Google
 // login on one side, TOKEN on the other) is what makes the connection trusted.
 // Everything lives in the script cache for a minute or two.
+// There can be several gateways: the Pi ('pi'), and a camera that streams by
+// itself (camera/live_gateway.sh), named after its camera id. While a camera's own
+// gateway is online it is the one that serves that camera.
+const RTC_PI = 'pi';
+const RTC_ONLINE_MS = 60 * 1000;
 const RTC_OFFER_TTL_MS = 60 * 1000;
 const RTC_HOT_MS = 2 * 60 * 1000;  // relay checks in every second while a page said hello this recently
 const RTC_CAM_RE = /^[a-z0-9_-]{1,20}$/;
@@ -401,12 +406,15 @@ function handleRtcPoll_(body) {
   const cache = CacheService.getScriptCache();
   const now = Date.now();
   const cams = (Array.isArray(b.cams) ? b.cams : []).map(String).filter(c => RTC_CAM_RE.test(c)).slice(0, 8);
-  cache.put('RTC_GW', JSON.stringify({ seen: now, cams: cams, v: String(b.v || '').slice(0, 20) }), 21600);
+  const gw = String(b.gw || RTC_PI);
+  if (!RTC_CAM_RE.test(gw)) return { ok: false, error: 'bad gateway' };
+  const qKey = 'RTC_Q_' + gw;
+  cache.put('RTC_GW_' + gw, JSON.stringify({ seen: now, cams: cams, v: String(b.v || '').slice(0, 20) }), 21600);
   let offers = [];
-  if (cache.get('RTC_Q')) {
+  if (cache.get(qKey)) {
     offers = withLock_(() => {
-      const q = JSON.parse(cache.get('RTC_Q') || '[]');
-      cache.remove('RTC_Q');
+      const q = JSON.parse(cache.get(qKey) || '[]');
+      cache.remove(qKey);
       return q.filter(o => now - o.t < RTC_OFFER_TTL_MS);
     });
   }
@@ -424,16 +432,30 @@ function handleRtcAnswer_(body) {
   return { ok: true };
 }
 
-function rtcGateway_() {
-  const g = JSON.parse(CacheService.getScriptCache().get('RTC_GW') || 'null');
-  return g ? { seenAgoMs: Date.now() - g.seen, cams: g.cams } : null;
+/** The gateways seen in the last hours: {pi: {seenAgoMs, cams}, cam3: ...}. */
+function rtcGateways_() {
+  const ids = [RTC_PI].concat(cameras_().map(c => c.id));
+  const saved = CacheService.getScriptCache().getAll(ids.map(id => 'RTC_GW_' + id));
+  const out = {};
+  ids.forEach(id => {
+    const g = JSON.parse(saved['RTC_GW_' + id] || 'null');
+    if (g) out[id] = { seenAgoMs: Date.now() - g.seen, cams: g.cams };
+  });
+  return out;
+}
+
+/** Which gateway gets an offer for this stream (cam3_sd): see RTC_PI above. */
+function rtcGatewayFor_(stream) {
+  const own = stream.split('_')[0];
+  const g = rtcGateways_()[own];
+  return g && g.seenAgoMs < RTC_ONLINE_MS && g.cams.indexOf(stream) >= 0 ? own : RTC_PI;
 }
 
 /** The page is open: wake the relay up (faster check-ins) and say what it offers. */
 function ui_rtc_hello() {
   requireOwner_();
   CacheService.getScriptCache().put('RTC_WANT', String(Date.now()), 600);
-  return rtcGateway_();
+  return rtcGateways_();
 }
 
 function ui_rtc_offer(cam, sdp) {
@@ -445,16 +467,17 @@ function ui_rtc_offer(cam, sdp) {
   const now = Date.now();
   const id = now.toString(36) + Math.floor(Math.random() * 1e9).toString(36);
   const cache = CacheService.getScriptCache();
+  const qKey = 'RTC_Q_' + rtcGatewayFor_(cam);
   withLock_(() => {
-    const q = JSON.parse(cache.get('RTC_Q') || '[]').filter(o => now - o.t < RTC_OFFER_TTL_MS);
+    const q = JSON.parse(cache.get(qKey) || '[]').filter(o => now - o.t < RTC_OFFER_TTL_MS);
     q.push({ id: id, cam: cam, sdp: sdp, t: now });
-    cache.put('RTC_Q', JSON.stringify(q.slice(-4)), 120);
+    cache.put(qKey, JSON.stringify(q.slice(-4)), 120);
   });
   cache.put('RTC_WANT', String(now), 600);
   return id;
 }
 
-/** The Pi's answer for this offer: {sdp} or {error}, or null while waiting. */
+/** The gateway's answer for this offer: {sdp} or {error}, or null while waiting. */
 function ui_rtc_answer(id) {
   requireOwner_();
   id = String(id || '');
@@ -561,7 +584,7 @@ function ui_cameras() {
   const seen = motionSeen_();
   return {
     now: Date.now(),
-    gw: rtcGateway_(),
+    gws: rtcGateways_(),
     cams: cams.map(c => {
       const e = latest.cams[c.id] || { keys: [] };
       return { id: c.id, name: c.name, photo: e.photo || null, clip: e.clip || null,
