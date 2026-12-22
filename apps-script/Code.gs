@@ -158,7 +158,7 @@ function handleSaved_(body) {
  * Opened by you (deployment "Only myself", signed in): the control page.
  * Anyone else, e.g. the bridge's own deployment opened anonymously: a health check.
  */
-const CODE_VERSION = '0.14.0';
+const CODE_VERSION = '0.15.0';
 
 function doGet(e) {
   // ?diag=1: why the control page does or doesn't open. Only yes/no answers,
@@ -473,14 +473,17 @@ function ui_rtc_answer(id) {
 const DEFAULT_CAMERAS = [
   { id: 'cam1', name: 'Camera 1', tag: 'yicam1' },
   { id: 'cam2', name: 'Camera 2', tag: 'yicam2' },
+  { id: 'cam3', name: 'Camera 3', tag: 'yicam3' },
 ];
 
 function cameras_() {
   try {
     const v = JSON.parse(PropertiesService.getScriptProperties().getProperty('CAMERAS') || 'null');
     if (Array.isArray(v) && v.length) {
-      return v.filter(c => c && RTC_CAM_RE.test(String(c.id)) && /^[A-Za-z0-9_-]{1,30}$/.test(String(c.tag)))
+      const saved = v.filter(c => c && RTC_CAM_RE.test(String(c.id)) && /^[A-Za-z0-9_-]{1,30}$/.test(String(c.tag)))
         .map(c => ({ id: String(c.id), name: String(c.name || c.id).slice(0, 40), tag: String(c.tag) }));
+      // Renaming saves the whole list, so add cameras that joined the defaults later.
+      return saved.concat(DEFAULT_CAMERAS.filter(d => !saved.some(c => c.id === d.id)));
     }
   } catch (err) {}
   return DEFAULT_CAMERAS;

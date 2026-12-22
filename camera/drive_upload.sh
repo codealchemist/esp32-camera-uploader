@@ -1,7 +1,8 @@
 #!/bin/sh
 # drive_upload.sh: runs on the camera and uploads its motion clips, plus one
 # photo when motion starts, straight to Google Drive through the YiCam Apps
-# Script. No bridge involved. Works on yi-hack-v5 and yi-hack-Allwinner.
+# Script. No bridge involved. Works on yi-hack-v5, yi-hack-Allwinner and
+# yi-hack-Allwinner-v2.
 #
 # Files on the SD card, in $P = /tmp/sd/yi-hack-v5 (v5) or /tmp/sd/yi-hack (Allwinner):
 #   startup.sh                 starts this script at boot (yi-hack runs it)
@@ -9,18 +10,21 @@
 #   etc/drive_upload.conf      SCRIPT_URL, TOKEN, CAM_NAME, LOCAL_TZ, MOTION_HEX (secrets)
 #   etc/drive_upload.last      last clip uploaded, e.g. 2026Y12M01D17H/16M00S
 #   etc/ssl/cacert.pem         CA bundle (the cameras' own lack Google's roots)
-#   bin/curl                   Allwinner only: static curl (yi-hack-Allwinner has none)
+#   bin/curl                   both Allwinner hacks: static curl (they have none)
 # Log: /tmp/drive_upload.log (RAM, last 200 lines)
 #
 # The card is the queue: clips are uploaded oldest first, and the "last" mark only
 # moves after Drive confirms a clip, so after a restart or an outage the script
 # continues where it stopped.
 #
-# The two hacks differ:
+# The hacks differ:
 #   yi-hack-v5:        hour folders in local time, clips MMmSSs.mp4
 #   yi-hack-Allwinner: hour folders in UTC, clips MMmSSsLL.mp4 (LL = length)
+#   yi-hack-Allwinner-v2: clips as Allwinner, but the hack itself runs from the
+#                      card (/tmp/sd/yi-hack) instead of /home/yi-hack
 
 REC=/tmp/sd/record
+IPC_QUEUE=2  # spare copy of the camera's internal messages, see motion_watch
 LOG=/tmp/drive_upload.log
 PASS_EVERY=20        # seconds between looks at the record folder
 MAX_TRIES=5          # a clip that fails this many passes in a row is skipped
@@ -47,8 +51,14 @@ if [ -d /tmp/sd/yi-hack-v5 ]; then
   CLIP_UTC=0
 else
   P=/tmp/sd/yi-hack
-  HACK=/home/yi-hack
-  export LD_LIBRARY_PATH=$HACK/lib
+  if [ -f /home/yi-hack/model_suffix ]; then
+    HACK=/home/yi-hack
+    export LD_LIBRARY_PATH=$HACK/lib
+  else  # Allwinner-v2
+    HACK=$P
+    IPC_QUEUE=5  # 2 is read by its ONVIF service (ipc2file)
+    . $HACK/script/env.sh  # its PATH and LD_LIBRARY_PATH (TZ is set again below)
+  fi
   MODEL=$(cat $HACK/model_suffix)
   CLIP_GLOB='[0-9][0-9]M[0-9][0-9]S[0-9][0-9].mp4'
   CLIP_UTC=1
@@ -191,13 +201,14 @@ after_pass() {  # count failures of the same clip; skip it after MAX_TRIES
 }
 
 # --- Motion photo ----------------------------------------------------------
-# yi-hack-v5 copies the camera's internal messages to spare queues; queue 2 is
-# unused by yi-hack itself. MOTION_HEX is the start of the "motion start" message.
+# yi-hack copies the camera's internal messages to spare queues. Each message goes
+# to one reader per queue, so IPC_QUEUE must be one yi-hack doesn't read itself.
+# MOTION_HEX is the start of the "motion start" message.
 motion_watch() {
   [ -n "$MOTION_HEX" ] || return
   burst=0
   # ipc_read prints the messages on stderr.
-  $HACK/bin/ipc_read -n 2 -d 2>&1 | while read -r line; do
+  $HACK/bin/ipc_read -n $IPC_QUEUE -d 2>&1 | while read -r line; do
     case "$line" in
       "$MOTION_HEX"*) ;;
       *) continue ;;

@@ -67,6 +67,14 @@ if [ "$KEEP" != y ]; then
   ask CAM2_IP "Camera 2 address" 192.168.0.164
   ask_secret CAM2_PW "Camera 2 password (empty: leave camera 2 out)"
 fi
+# Also asked when keeping the settings, so a camera can be added or moved later.
+echo
+[ "$KEEP" = y ] && C3_EMPTY="no change" || C3_EMPTY="leave camera 3 out"
+ask_secret CAM3_PW "Camera 3 password, to add or change it (empty: $C3_EMPTY)"
+if [ -n "$CAM3_PW" ]; then
+  ask CAM3_IP "Camera 3 address" 192.168.0.122
+  ask CAM3_USER "Camera 3 login user" "${CAM_USER:-bertux}"
+fi
 
 # --- Packages ----------------------------------------------------------------
 echo; echo "== Packages and automatic security updates"
@@ -104,6 +112,7 @@ umask 027
 KEEP="$KEEP" HAVE_FFMPEG="$HAVE_FFMPEG" \
 SCRIPT_URL="${SCRIPT_URL:-}" TOKEN="${TOKEN:-}" CAM_USER="${CAM_USER:-}" \
 CAM1_IP="${CAM1_IP:-}" CAM1_PW="${CAM1_PW:-}" CAM2_IP="${CAM2_IP:-}" CAM2_PW="${CAM2_PW:-}" \
+CAM3_IP="${CAM3_IP:-}" CAM3_PW="${CAM3_PW:-}" CAM3_USER="${CAM3_USER:-}" \
 python3 - "$ETC" <<'PYEOF'
 import json, os, re, sys
 from urllib.parse import quote, unquote, urlsplit
@@ -140,6 +149,10 @@ else:
     if e.get("CAM2_PW"):
         cams.append({"id": "cam2", "ip": e["CAM2_IP"], "user": e["CAM_USER"], "pw": e["CAM2_PW"],
                      "hd": False, "sd": True, "audio": False})
+if e.get("CAM3_PW"):  # yi-hack-Allwinner-v2 with RTSP_STREAM=both
+    cams = [c for c in cams if c["id"] != "cam3"]
+    cams.append({"id": "cam3", "ip": e["CAM3_IP"], "user": e["CAM3_USER"], "pw": e["CAM3_PW"],
+                 "hd": True, "sd": True, "audio": True})
 
 streams = {}
 for c in cams:
@@ -176,7 +189,7 @@ with open(relayf, "w") as f:
 print("Streams: " + " ".join(streams))
 PYEOF
 umask 022
-unset TOKEN CAM1_PW CAM2_PW
+unset TOKEN CAM1_PW CAM2_PW CAM3_PW
 chown root:root $ETC/cameras.json; chmod 600 $ETC/cameras.json
 chown root:$SVC_USER $ETC/go2rtc.yaml $ETC/relay.conf
 chmod 640 $ETC/go2rtc.yaml $ETC/relay.conf
