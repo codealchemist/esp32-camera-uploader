@@ -25,6 +25,7 @@
 
 REC=/tmp/sd/record
 IPC_QUEUE=2  # spare copy of the camera's internal messages, see motion_watch
+IPC_READERS=1  # see motion_msgs
 LOG=/tmp/drive_upload.log
 PASS_EVERY=20        # seconds between looks at the record folder
 MAX_TRIES=5          # a clip that fails this many passes in a row is skipped
@@ -57,6 +58,7 @@ else
   else  # Allwinner-v2
     HACK=$P
     IPC_QUEUE=5  # 2 is read by its ONVIF service (ipc2file)
+    IPC_READERS=4
     . $HACK/script/env.sh  # its PATH and LD_LIBRARY_PATH (TZ is set again below)
   fi
   MODEL=$(cat $HACK/model_suffix)
@@ -204,13 +206,30 @@ after_pass() {  # count failures of the same clip; skip it after MAX_TRIES
 # yi-hack copies the camera's internal messages to spare queues. Each message goes
 # to one reader per queue, so IPC_QUEUE must be one yi-hack doesn't read itself.
 # MOTION_HEX is the start of the "motion start" message.
+# Prints the internal messages, one per line. Allwinner-v2's ipc_read rests half a
+# second after each message, but that camera sends just over two a second: with
+# one reader its queue stays full and motion messages get lost. So several share
+# the queue there, without -d: the raw dumps of parallel readers would mix, while
+# the message names (IPC_MOTION_START) come out as whole lines.
+motion_msgs() {
+  if [ "$IPC_READERS" -gt 1 ]; then
+    n=0
+    while [ $n -lt $IPC_READERS ]; do
+      $HACK/bin/ipc_read -n $IPC_QUEUE 2>/dev/null &
+      n=$((n + 1))
+    done
+    wait
+  else
+    $HACK/bin/ipc_read -n $IPC_QUEUE -d 2>&1  # it prints the messages on stderr
+  fi
+}
+
 motion_watch() {
   [ -n "$MOTION_HEX" ] || return
   burst=0
-  # ipc_read prints the messages on stderr.
-  $HACK/bin/ipc_read -n $IPC_QUEUE -d 2>&1 | while read -r line; do
+  motion_msgs | while read -r line; do
     case "$line" in
-      "$MOTION_HEX"*) ;;
+      "$MOTION_HEX"*|IPC_MOTION_START*|IPC_AI_*) ;;
       *) continue ;;
     esac
     now=$(date +%s)
