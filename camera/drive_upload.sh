@@ -87,10 +87,19 @@ log() {
 }
 
 # Someone is watching live video from the camera itself (live_gateway.sh): photos
-# and uploads wait, so the stream gets the CPU. Clips are still recorded to the
-# card and go up afterwards. The mark must be fresh, in case its writer died.
+# and uploads wait, so the stream gets the CPU. Clips already on the card go up
+# afterwards. The mark must be fresh, in case its writer died.
 streaming() {
   [ -f $WATCHED ] && [ $(( $(date +%s) - $(date -r $WATCHED +%s) )) -le 30 ]
+}
+
+# live_gateway.sh turns the recorder off while someone watches. It turns it back on
+# itself; this is for when it died before it could.
+REC_OFF=/tmp/live_gateway.norec
+rec_on() {
+  [ -d $REC_OFF ] && ! streaming && rmdir $REC_OFF 2>/dev/null || return 0
+  ( unset TZ; $P/script/service.sh mp4record start ) > /dev/null 2>&1 < /dev/null
+  log main "recorder was left off: turned it back on"
 }
 
 # --- Apps Script and Drive -------------------------------------------------
@@ -348,6 +357,7 @@ fi
 photo_worker &
 
 while true; do
+  rec_on
   clip_pass
   after_pass
   sleep $PASS_EVERY

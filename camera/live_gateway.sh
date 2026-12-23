@@ -94,6 +94,21 @@ running() { [ -n "$PID" ] && grep -q "^State:.[^Z]" /proc/$PID/status 2>/dev/nul
 RTSP_HEX=$(printf '%04X' "$(conf RTSP_PORT | grep . || echo 554)")
 watched() { running && grep -q " 0100007F:$RTSP_HEX 01 " /proc/net/tcp; }
 
+# Starting a motion clip takes more memory than is left next to a stream: the
+# camera then freezes for 10-25 s. So the recorder is off while someone watches.
+# If this script dies, drive_upload.sh turns the recorder back on (see rec_on there).
+REC_OFF=/tmp/live_gateway.norec  # exists while the recorder is off
+rec_off() {
+  touch $WATCHED
+  mkdir $REC_OFF 2>/dev/null && killall mp4record 2>/dev/null
+}
+rec_on() {  # without our TZ: the recorder names its folders in UTC
+  rm -f $WATCHED
+  rmdir $REC_OFF 2>/dev/null || return 0
+  ( unset TZ; $P/script/service.sh mp4record start ) > /dev/null 2>&1 < /dev/null
+  log "recorder back on"
+}
+
 low_memory() { [ "$(sed -n 's/^MemAvailable: *\([0-9]*\).*/\1/p' /proc/meminfo)" -lt $MIN_FREE ]; }
 
 start_video() {
@@ -119,7 +134,8 @@ stop_video() {
   running && kill $PID 2>/dev/null
   wait $PID 2>/dev/null
   PID=""
-  rm -f $YAML $WATCHED
+  rm -f $YAML
+  rec_on
 }
 
 handle() {  # one offer, in $W/offer: {id, cam, sdp}
@@ -127,6 +143,7 @@ handle() {  # one offer, in $W/offer: {id, cam, sdp}
   t0=$(date +%s)
   rm -f $W/sdp
   if [ "$($JQ -r .cam $W/offer)" = "${ID}_sd" ] && start_video; then
+    rec_off
     $JQ -c '{type: "offer", sdp: .sdp}' $W/offer > $W/to_go2rtc
     $CURL -m 20 -H 'Content-Type: application/json' -d @$W/to_go2rtc \
       "$API/api/webrtc?src=${ID}_sd" -o $W/sdp 2>/dev/null
@@ -180,11 +197,12 @@ while true; do
     elif watched; then
       # The stream gets the whole camera: no check-ins until the viewer leaves (a
       # second viewer has to wait), and drive_upload.sh pauses its photos and uploads.
+      rec_off
       while watched && ! low_memory; do touch $WATCHED; sleep 3; done
-      rm -f $WATCHED
+      rec_on
       LAST_VIEW=$(date +%s)
       delay=0
-    elif rm -f $WATCHED; [ $((now - LAST_VIEW)) -ge $VIEWER_GONE ]; then
+    elif rec_on; [ $((now - LAST_VIEW)) -ge $VIEWER_GONE ]; then
       log "no viewers: video off"
       stop_video
     fi
