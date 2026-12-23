@@ -8,8 +8,13 @@
 # It does what the Pi's relay does (pi/yicam-live-relay.py): checks in with the
 # Apps Script (action=rtc_poll), hands a viewer's WebRTC offer to go2rtc and posts
 # the answer back (action=rtc_answer). The video then goes directly to the viewer,
-# encrypted. go2rtc takes a third of the camera's free memory, so it only runs
-# while someone watches.
+# encrypted. go2rtc only runs while a control page is open or someone watches.
+#
+# It needs an unpacked copy of the hack's go2rtc, made on a computer:
+#   upx -d -o go2rtc_live go2rtc     (then put it in yi-hack/bin on the card)
+# The original is packed with UPX: it unpacks to 21 MB of memory that the camera
+# doesn't have, which froze and restarted it. Unpacked, it takes about 6 MB,
+# because its code is read from the card as needed.
 #
 # In drive_upload.conf:
 #   LIVE=yes         turns this on
@@ -18,7 +23,8 @@
 # Log: /tmp/live_gateway.log (RAM)
 
 P=/tmp/sd/yi-hack
-[ -f $P/script/env.sh ] && [ -x $P/bin/go2rtc ] || exit 1
+GO2RTC=$P/bin/go2rtc_live
+[ -f $P/script/env.sh ] && [ -x $GO2RTC ] || exit 1
 . $P/script/env.sh
 CONF=$P/etc/drive_upload.conf
 [ -f $CONF ] && . $CONF
@@ -28,7 +34,8 @@ ID=${LIVE_ID:-${CAM_NAME#yi}}
 VERSION=cam-1.0
 POLL_IDLE=12     # seconds between check-ins; the page calls a gateway offline after 60
 POLL_HOT=2       # ...while a control page is open
-VIEWER_GONE=30   # stop go2rtc after this long without viewers
+VIEWER_GONE=30   # stop go2rtc after this long without viewers or open pages
+MIN_FREE=2500    # kB; with less memory available, stop the video: recording comes first
 API=http://127.0.0.1:1984
 YAML=/tmp/live_gateway.yaml
 LOG=/tmp/live_gateway.log
@@ -53,7 +60,9 @@ urlenc() { printf '%s\n' "$1" | $JQ -Rr @uri; }
 conf() { sed -n "s/^$1=//p" $P/etc/system.conf; }
 
 write_yaml() {
-  media="#backchannel=0"
+  # timeout: the camera's video is opened before the viewer has our answer, and
+  # through the Apps Script that takes longer than go2rtc's usual 5 s.
+  media="#backchannel=0#timeout=30"
   [ "$LIVE_AUDIO" = no ] && media="$media#media=video"
   u=$(conf USERNAME)
   [ -n "$u" ] && auth="$(urlenc "$u"):$(urlenc "$(conf PASSWORD)")@" || auth=""
@@ -86,13 +95,13 @@ viewers() {  # empty when go2rtc doesn't answer
 start_video() {
   running && return 0
   write_yaml
-  GOMEMLIMIT=14MiB GOGC=50 $P/bin/go2rtc -c $YAML > $W/go2rtc.log 2>&1 < /dev/null &
+  GOMEMLIMIT=14MiB GOGC=50 $GO2RTC -c $YAML > $W/go2rtc.log 2>&1 < /dev/null &
   PID=$!
   echo 1000 > /proc/$PID/oom_score_adj  # out of memory: stop this, not the recorder
   i=0
-  while [ -z "$(viewers)" ]; do
+  while ! grep -q "0100007F:07C0 .* 0A " /proc/net/tcp; do  # listening on 1984
     i=$((i + 1))
-    if [ $i -gt 15 ] || ! running; then
+    if [ $i -gt 20 ] || ! running; then
       log "go2rtc didn't start"
       stop_video
       return 1
@@ -139,7 +148,11 @@ while true; do
   if [ "$($JQ -r .ok $W/poll 2>/dev/null)" = true ]; then
     [ $fails -ge 3 ] && log "check-ins working again"
     fails=0
-    [ "$($JQ -r .hot $W/poll)" = true ] && delay=$POLL_HOT
+    if [ "$($JQ -r .hot $W/poll)" = true ]; then
+      delay=$POLL_HOT
+      start_video  # get ready: the page may ask for video any moment
+      LAST_VIEW=$(date +%s)
+    fi
     n=$($JQ '.offers | length' $W/poll)
     i=0
     while [ $i -lt ${n:-0} ]; do
@@ -157,6 +170,9 @@ while true; do
     v=$(viewers)
     if ! running; then
       log "go2rtc stopped by itself"
+      stop_video
+    elif [ "$(sed -n 's/^MemAvailable: *\([0-9]*\).*/\1/p' /proc/meminfo)" -lt $MIN_FREE ]; then
+      log "low on memory: video off"
       stop_video
     elif [ "${v:-0}" -gt 0 ]; then
       LAST_VIEW=$now
