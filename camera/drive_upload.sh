@@ -42,6 +42,7 @@ RING=/tmp/drive_upload-ring
 # Photos wait here (card: survives a restart) and one worker uploads them one at
 # a time. Parallel uploads overload camera 2 (load 13, TLS requests time out).
 PHOTO_QUEUE=/tmp/sd/drive_upload_photos
+WATCHED=/tmp/live_gateway/watched  # see streaming
 
 if [ -d /tmp/sd/yi-hack-v5 ]; then
   P=/tmp/sd/yi-hack-v5
@@ -83,6 +84,13 @@ log() {
   if [ "$(tail -n 400 $LOG | sed -n '400p')" ]; then
     tail -n 200 $LOG > $LOG.t && mv $LOG.t $LOG
   fi
+}
+
+# Someone is watching live video from the camera itself (live_gateway.sh): photos
+# and uploads wait, so the stream gets the CPU. Clips are still recorded to the
+# card and go up afterwards. The mark must be fresh, in case its writer died.
+streaming() {
+  [ -f $WATCHED ] && [ $(( $(date +%s) - $(date -r $WATCHED +%s) )) -le 30 ]
 }
 
 # --- Apps Script and Drive -------------------------------------------------
@@ -167,6 +175,7 @@ clip_pass() {
   # Read from a file, not a pipe: the loop then runs in this shell, so the
   # cached token and folder survive between passes.
   while read -r k; do
+    streaming && break
     token clip || break
     clip_names "$k"
     if ! folder "$day"; then
@@ -232,6 +241,7 @@ motion_watch() {
       "$MOTION_HEX"*|IPC_MOTION_START*|IPC_AI_*) ;;
       *) continue ;;
     esac
+    streaming && continue
     now=$(date +%s)
     [ $((now - burst)) -ge 60 ] || continue  # this minute's photos are already handled
     burst=$now
@@ -248,7 +258,7 @@ motion_watch() {
     i=2
     while [ $i -le $SNAP_MAX ]; do
       sleep $SNAP_EVERY
-      recording || break
+      recording && ! streaming || break
       t=$(date +%s); jpg=/tmp/drive_upload-$t.jpg
       grab "$jpg"
       photo_queue "$jpg" "$(date -d "@$t" +%Y%m%d-%H%M%S)-0$i-$CAM_NAME.jpg"
@@ -269,6 +279,11 @@ recording() {  # the recorder wrote to its current clip in the last 5 s
 ring_loop() {  # one small photo a second, the last RING_SECS kept (RAM)
   mkdir -p $RING
   while true; do
+    if streaming; then
+      rm -f $RING/*.jpg  # old frames must not pass for "just before the motion"
+      sleep 5
+      continue
+    fi
     t=$(date +%s)
     $HACK/bin/imggrabber -m "$MODEL" -r low > $RING/$t.tmp 2>/dev/null && mv $RING/$t.tmp $RING/$t.jpg
     ls $RING | grep '\.jpg$' | sort > $RING.list
@@ -301,7 +316,7 @@ photo_worker() {  # uploads queued photos, oldest first, one at a time
   while true; do
     wait_s=3
     for f in $PHOTO_QUEUE/*.jpg; do
-      [ -f "$f" ] || break
+      [ -f "$f" ] && ! streaming || break
       n=${f##*/}
       [ -s "$f" ] || { rm -f "$f"; log photo "dropped empty $n"; continue; }
       if token photo && folder "${n:0:4}-${n:4:2}-${n:6:2}" && upload "$f" "$n" image/jpeg; then

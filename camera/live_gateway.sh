@@ -40,6 +40,7 @@ API=http://127.0.0.1:1984
 YAML=/tmp/live_gateway.yaml
 LOG=/tmp/live_gateway.log
 W=/tmp/live_gateway  # work files; also the lock
+WATCHED=$W/watched   # kept fresh while someone watches: drive_upload.sh then pauses
 CURL="$P/bin/curl -sS --connect-timeout 10"
 JQ=$P/bin/jq
 PID=""
@@ -88,9 +89,12 @@ E
 
 running() { [ -n "$PID" ] && grep -q "^State:.[^Z]" /proc/$PID/status 2>/dev/null; }  # Z: crashed
 
-viewers() {  # empty when go2rtc doesn't answer
-  $CURL -m 5 $API/api/streams 2>/dev/null | $JQ '[.[].consumers//[]|length]|add' 2>/dev/null
-}
+# go2rtc keeps the camera's video open only while it has viewers. Read from the
+# kernel's connection list: asking go2rtc itself means starting curl every time.
+RTSP_HEX=$(printf '%04X' "$(conf RTSP_PORT | grep . || echo 554)")
+watched() { running && grep -q " 0100007F:$RTSP_HEX 01 " /proc/net/tcp; }
+
+low_memory() { [ "$(sed -n 's/^MemAvailable: *\([0-9]*\).*/\1/p' /proc/meminfo)" -lt $MIN_FREE ]; }
 
 start_video() {
   running && return 0
@@ -115,7 +119,7 @@ stop_video() {
   running && kill $PID 2>/dev/null
   wait $PID 2>/dev/null
   PID=""
-  rm -f $YAML
+  rm -f $YAML $WATCHED
 }
 
 handle() {  # one offer, in $W/offer: {id, cam, sdp}
@@ -167,16 +171,20 @@ while true; do
   fi
   if [ -n "$PID" ]; then
     now=$(date +%s)
-    v=$(viewers)
     if ! running; then
       log "go2rtc stopped by itself"
       stop_video
-    elif [ "$(sed -n 's/^MemAvailable: *\([0-9]*\).*/\1/p' /proc/meminfo)" -lt $MIN_FREE ]; then
+    elif low_memory; then
       log "low on memory: video off"
       stop_video
-    elif [ "${v:-0}" -gt 0 ]; then
-      LAST_VIEW=$now
-    elif [ $((now - LAST_VIEW)) -ge $VIEWER_GONE ]; then
+    elif watched; then
+      # The stream gets the whole camera: no check-ins until the viewer leaves (a
+      # second viewer has to wait), and drive_upload.sh pauses its photos and uploads.
+      while watched && ! low_memory; do touch $WATCHED; sleep 3; done
+      rm -f $WATCHED
+      LAST_VIEW=$(date +%s)
+      delay=0
+    elif rm -f $WATCHED; [ $((now - LAST_VIEW)) -ge $VIEWER_GONE ]; then
       log "no viewers: video off"
       stop_video
     fi
