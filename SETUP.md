@@ -91,6 +91,8 @@ A second deployment of the same script gives you a page, signed in with your Goo
   - The panel shows the last image without covering it. It's in black and white while you wait if it's older than 5 minutes. A thin line at the bottom counts down to the next frame (or the next check-in), next to the frame's time and the live status.
 - **Capture requests:** a snapshot, or 30 s / 1 min of shots at the bridge's *Seconds between shots*.
 - **Timeline:** photos grouped by event, with the event's video clips. Move between days with ‹ › or the calendar (days with photos are highlighted), and open the day's folder with **Drive ↗**.
+- **Camera settings** (cameras that run `camera/drive_upload.sh`): the gear on a camera's card opens the camera's own settings page. The camera reports its address on its network, so the link follows it to a new one. It **only opens on the camera's network**, and asks for the camera's own login.
+  - **New Wi-Fi, with no computer** (cameras with `yi-hack-Allwinner-v2` that know the hotspot's network): turn on your phone's hotspot with the name and password of a network the camera knows (2.4 GHz, WPA2), and keep mobile data on. When the camera's address shows as just reported, tap the gear, then **Change its Wi-Fi**. Save, turn the hotspot off and restart the camera.
 - **Viewer:** tap a photo or clip to open it on the page. Step through an event with ‹ › or by swiping; clips (~5 MB) take a few seconds to load. **Open in Drive** is always there.
 
 How it works:

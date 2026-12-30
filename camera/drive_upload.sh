@@ -161,6 +161,30 @@ report() {  # $1 id, $2 name, $3 photo|video: timeline, latest photo, email aler
     "$SCRIPT_URL?token=$TOKEN&action=saved" || log "$3" "report to the Apps Script failed: $2"
 }
 
+# --- Local address ---------------------------------------------------------
+# Tells the Apps Script this camera's address on its own network, so the control
+# page can link to the camera's settings. Sent when it changes (a new network) and
+# every NET_EVERY seconds. The link only opens from the camera's network.
+NET_EVERY=1800
+NET_IP=""; NET_NEXT=0
+report_address() {
+  ip=$(ifconfig 2>/dev/null | sed -n 's/.*inet addr:\([0-9.]*\).*/\1/p' | grep -v '^127\.' | sed -n 1p)
+  [ -n "$ip" ] || return 0
+  now=$(date +%s)
+  [ "$ip" != "$NET_IP" ] || [ "$now" -ge $NET_NEXT ] || return 0
+  port=$(sed -n 's/^HTTPD_PORT=\([0-9]*\).*/\1/p' $HACK/etc/system.conf 2>/dev/null)
+  wifi=0; [ -f $HACK/www/pages/wifi.html ] && wifi=1  # the hack has a Wi-Fi page
+  r=$($CURL -m 60 -L -d "" "$SCRIPT_URL?token=$TOKEN&action=address&cam=$CAM_NAME&ip=$ip&port=${port:-80}&wifi=$wifi")
+  if [ "$(echo "$r" | $JQ -r .ok 2>/dev/null)" = true ]; then
+    [ "$ip" = "$NET_IP" ] || log main "address reported: $ip"
+    NET_NEXT=$((now + NET_EVERY))
+  else  # no internet yet, or an Apps Script without this action
+    [ "$ip" = "$NET_IP" ] || log main "address not reported: $(echo "$r" | tr -d '\n' | cut -c1-80)"
+    NET_NEXT=$((now + 60))
+  fi
+  NET_IP=$ip
+}
+
 # --- Clips -----------------------------------------------------------------
 # Clip keys: 2026Y12M01D17H/16M00S (hour folder / minute-second), oldest first.
 clips_after() {
@@ -365,6 +389,7 @@ while true; do
   # Not while someone watches: even listing the clips reads the whole record folder,
   # and go2rtc needs the card too (its code is read from there).
   if ! streaming; then
+    report_address  # first: a long upload would delay it on a new network
     clip_pass
     after_pass
   fi

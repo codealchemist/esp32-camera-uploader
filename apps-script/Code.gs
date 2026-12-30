@@ -19,6 +19,7 @@
  *                   (photos still go to Drive); default 60, 0 = no cooldown.
  *   ROOT_FOLDER_ID  managed by the script. Do not edit.
  *   OWNER_EMAIL     set by setup(): the only account the control page opens for.
+ *   CAM_ADDRESS     managed by the script: each camera's address on its own network.
  *   NOTIFY_STATE, NOTIFY_LAST_SENT, NOTIFY_SUPPRESSED
  *                   managed by the script (pending email, cooldown bookkeeping).
  *
@@ -65,6 +66,7 @@ function doPost(e) {
       case 'token': return json_(handleToken_());
       case 'folder': return json_(handleFolder_(e.parameter.day));
       case 'saved': return json_(handleSaved_(e.postData && e.postData.contents));
+      case 'address': return json_(handleAddress_(e.parameter));
       case 'poll': return json_(handlePoll_(e.postData && e.postData.contents));
       case 'rtc_poll': return json_(handleRtcPoll_(e.postData && e.postData.contents));
       case 'rtc_answer': return json_(handleRtcAnswer_(e.postData && e.postData.contents));
@@ -158,7 +160,7 @@ function handleSaved_(body) {
  * Opened by you (deployment "Only myself", signed in): the control page.
  * Anyone else, e.g. the bridge's own deployment opened anonymously: a health check.
  */
-const CODE_VERSION = '0.17.0';
+const CODE_VERSION = '0.18.0';
 
 function doGet(e) {
   // ?diag=1: why the control page does or doesn't open. Only yes/no answers,
@@ -551,6 +553,39 @@ function cameraOfFile_(name) {
 }
 
 /**
+ * A camera reports its address on its own network, for the settings link on its
+ * card. Only private IPv4 addresses are kept, so the link can't lead elsewhere.
+ */
+function handleAddress_(p) {
+  const cam = cameras_().filter(c => c.tag === String(p.cam || ''))[0];
+  if (!cam) return { ok: false, error: 'unknown camera' };
+  const ip = String(p.ip || '');
+  const port = String(p.port || '80');
+  if (!isPrivateIp_(ip)) return { ok: false, error: 'not a private address' };
+  if (!/^\d{1,5}$/.test(port) || +port < 1 || +port > 65535) return { ok: false, error: 'bad port' };
+  return withLock_(() => {
+    const props = PropertiesService.getScriptProperties();
+    const all = JSON.parse(props.getProperty('CAM_ADDRESS') || '{}');
+    all[cam.id] = { ip: ip, port: +port, wifi: p.wifi === '1', seen: Date.now() };
+    props.setProperty('CAM_ADDRESS', JSON.stringify(all));
+    return { ok: true };
+  });
+}
+
+function isPrivateIp_(ip) {
+  const m = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(ip);
+  if (!m || m.slice(1).some(n => +n > 255 || String(+n) !== n)) return false;
+  return +m[1] === 10 || (+m[1] === 172 && +m[2] >= 16 && +m[2] <= 31) || (+m[1] === 192 && +m[2] === 168);
+}
+
+/** For the page: {url, wifiUrl, ip, seenAgoMs}, or null when it never reported. */
+function cameraAddress_(a) {
+  if (!a || !isPrivateIp_(a.ip)) return null;
+  const url = 'http://' + a.ip + (a.port === 80 ? '' : ':' + a.port) + '/';
+  return { url: url, wifiUrl: a.wifi ? url + '?page=wifi' : '', ip: a.ip, seenAgoMs: Date.now() - a.seen };
+}
+
+/**
  * The cards: each camera's newest photo and clip, plus the live gateway's
  * status (and, like ui_rtc_hello, it wakes the relay up for fast answers).
  * The newest 150 files are enough to find both cameras' latest; cached 20 s.
@@ -587,12 +622,13 @@ function ui_cameras() {
     cache.put('CAM_LATEST2', JSON.stringify(latest), 20);
   }
   const seen = motionSeen_();
+  const addr = JSON.parse(PropertiesService.getScriptProperties().getProperty('CAM_ADDRESS') || '{}');
   return {
     now: Date.now(),
     gws: rtcGateways_(),
     cams: cams.map(c => {
       const e = latest.cams[c.id] || { keys: [] };
-      return { id: c.id, name: c.name, photo: e.photo || null, clip: e.clip || null,
+      return { id: c.id, name: c.name, photo: e.photo || null, clip: e.clip || null, address: cameraAddress_(addr[c.id]),
                motion: unseenMotion_(e.keys, seen[c.id] || '', latest) };
     }),
   };
