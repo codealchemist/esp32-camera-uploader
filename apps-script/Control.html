@@ -91,7 +91,11 @@ color:#ffd08a;font-size:13px;cursor:pointer}
 border:1px solid var(--ac);background:#0b0d11;color:var(--tx);outline:none}
 .meta span{display:block;color:var(--mu);font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .meta button{display:flex;align-items:center;gap:6px;padding:7px 11px;font-size:13px;border-radius:99px}
-.meta button svg{width:16px;height:16px}
+.meta button svg,.meta .set svg{width:16px;height:16px}
+.meta .set{flex:none;padding:7px;border-radius:99px;border:1px solid var(--line);background:#ffffff08;color:var(--tx);cursor:pointer}
+.meta .set.none{opacity:.45}
+.net{padding:0 14px 12px;color:var(--mu);font-size:13px}
+.net a{white-space:nowrap}
 
 /* Timeline */
 .card{background:var(--card);border:1px solid var(--line);border-radius:var(--r);padding:16px;max-width:760px;margin:0 auto}
@@ -188,6 +192,7 @@ const ICON = {
   fs: '<svg viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg>',
   fsx: '<svg viewBox="0 0 24 24"><path d="M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5"/></svg>',
   tl: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></svg>',
+  gear: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><circle cx="12" cy="12" r="6.5"/><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3M5.3 5.3l2.1 2.1M16.6 16.6l2.1 2.1M18.7 5.3l-2.1 2.1M7.4 16.6l-2.1 2.1"/></svg>',
   edit: '<svg viewBox="0 0 24 24"><path d="M4 20h4L19 9l-4-4L4 16z"/><path d="m13.5 6.5 4 4"/></svg>',
 };
 
@@ -322,7 +327,10 @@ function buildCard(c) {
   tb.append(tn, bRen);
   const ts = el('span'); txt.append(tb, ts);
   const bTl = el('button', '', ICON.tl + '<span>Timeline</span>'); bTl.title = c.name + ' timeline';
-  meta.append(txt, bTl);
+  // A plain link to the camera's own settings page: it asks for its own login.
+  const aSet = el('a', 'set', ICON.gear); aSet.rel = 'noopener noreferrer';
+  meta.append(txt, bTl, aSet);
+  const net = el('div', 'net'); net.hidden = true;
   const alert = el('div', 'alert'); alert.hidden = true; alert.setAttribute('role', 'button');
   alert.title = 'Tap to dismiss';
   const aDot = el('i', 'rec'); const aTxt = el('span');
@@ -331,9 +339,9 @@ function buildCard(c) {
   alert.append(aDot, aTxt, bRev, bX);
   alert.onclick = () => dismissMotion(c.id);
   bRev.onclick = e => { e.stopPropagation(); reviewMotion(c.id); };
-  root.append(stage, alert, meta);
+  root.append(stage, alert, meta, net);
   $('grid').appendChild(root);
-  const k = CARD[c.id] = { alert, aTxt, tb, tn, bRen, root, stage, img, video, name, info, play, spin, msg, bar, bStop, bMute, seg, bShot, bPip, bFs, sub: ts, photoId: null };
+  const k = CARD[c.id] = { aSet, net, alert, aTxt, tb, tn, bRen, root, stage, img, video, name, info, play, spin, msg, bar, bStop, bMute, seg, bShot, bPip, bFs, sub: ts, photoId: null };
 
   play.onclick = e => { e.stopPropagation(); startLive(c.id); };
   img.onclick = () => { if (!LIVE[c.id] && !play.disabled) startLive(c.id); };
@@ -356,6 +364,7 @@ function buildCard(c) {
   video.ondblclick = () => toggleFullscreen(c.id);
   bRen.onclick = () => renameCam(c.id);
   bTl.onclick = () => { TLCAM = c.id; store.set('tlcam', TLCAM); showView('tl'); startTimeline(); };
+  aSet.onclick = () => { net.hidden = !net.hidden && !aSet.href; updateCard(c.id); };  // the link itself opens the page
   // Controls hide after a few seconds of no pointer activity while live.
   const wake = () => {
     stage.classList.remove('idle');
@@ -415,6 +424,20 @@ function updateCard(cid) {
   } else {
     const t = [c.photo && nameDate(c.photo.name), c.clip && nameDate(c.clip.name)].filter(Boolean).sort((a, b) => b - a)[0];
     k.sub.textContent = t ? 'Last motion ' + nameTime(localName(t)) + ' · ' + ago(Date.now() + NOW_SKEW - t) : 'No motion saved yet';
+  }
+  // Settings link, and below the card what to know if it doesn't open.
+  const ad = c.address;
+  k.aSet.classList.toggle('none', !ad);
+  if (ad) k.aSet.href = ad.url; else k.aSet.removeAttribute('href');
+  k.aSet.title = ad ? 'Camera settings (' + ad.ip + '), only on its own network' : 'Camera settings: address not known yet';
+  k.aSet.setAttribute('aria-label', c.name + ' settings');
+  if (!k.net.hidden) {
+    k.net.textContent = ad ? 'Settings at ' + ad.ip + ', reported ' + ago(ad.seenAgoMs) + '. They only open on the same network as the camera. '
+                           : 'This camera has not reported its address yet.';
+    if (ad && ad.wifiUrl) {
+      const w = el('a'); w.href = ad.wifiUrl; w.rel = 'noopener noreferrer'; w.textContent = 'Change its Wi-Fi ↗';
+      k.net.append(w);
+    }
   }
   // Motion alert.
   const mo = c.motion;
