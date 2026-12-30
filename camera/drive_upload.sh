@@ -173,7 +173,7 @@ report_address() {
   now=$(date +%s)
   [ "$ip" != "$NET_IP" ] || [ "$now" -ge $NET_NEXT ] || return 0
   port=$(sed -n 's/^HTTPD_PORT=\([0-9]*\).*/\1/p' $HACK/etc/system.conf 2>/dev/null)
-  wifi=0; [ -f $HACK/www/pages/wifi.html ] && wifi=1  # the hack has a Wi-Fi page
+  wifi=0; ls $HACK/www/pages/wifi.html* > /dev/null 2>&1 && wifi=1  # .html.gz on the camera
   r=$($CURL -m 60 -L -d "" "$SCRIPT_URL?token=$TOKEN&action=address&cam=$CAM_NAME&ip=$ip&port=${port:-80}&wifi=$wifi")
   if [ "$(echo "$r" | $JQ -r .ok 2>/dev/null)" = true ]; then
     [ "$ip" = "$NET_IP" ] || log main "address reported: $ip"
