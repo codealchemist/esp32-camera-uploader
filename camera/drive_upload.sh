@@ -43,6 +43,7 @@ RING=/tmp/drive_upload-ring
 # a time. Parallel uploads overload camera 2 (load 13, TLS requests time out).
 PHOTO_QUEUE=/tmp/sd/drive_upload_photos
 WATCHED=/tmp/live_gateway/watched  # see streaming
+GW_PID=/tmp/live_gateway/pid
 
 if [ -d /tmp/sd/yi-hack-v5 ]; then
   P=/tmp/sd/yi-hack-v5
@@ -88,9 +89,12 @@ log() {
 
 # Someone is watching live video from the camera itself (live_gateway.sh): photos
 # and uploads wait, so the stream gets the CPU. Clips already on the card go up
-# afterwards. The mark must be fresh, in case its writer died.
+# afterwards. The mark only counts while its writer runs. Its age is just a last
+# resort: a short camera freeze also stops the writer from refreshing it, and
+# restarting the recorder and photos right then makes the freeze much worse.
 streaming() {
-  [ -f $WATCHED ] && [ $(( $(date +%s) - $(date -r $WATCHED +%s) )) -le 30 ]
+  [ -f $WATCHED ] && read -r gw_pid 2>/dev/null < $GW_PID && kill -0 "$gw_pid" 2>/dev/null &&
+    [ $(( $(date +%s) - $(date -r $WATCHED +%s) )) -le 180 ]
 }
 
 # live_gateway.sh turns the recorder off while someone watches. It turns it back on
@@ -358,7 +362,11 @@ photo_worker &
 
 while true; do
   rec_on
-  clip_pass
-  after_pass
+  # Not while someone watches: even listing the clips reads the whole record folder,
+  # and go2rtc needs the card too (its code is read from there).
+  if ! streaming; then
+    clip_pass
+    after_pass
+  fi
   sleep $PASS_EVERY
 done
