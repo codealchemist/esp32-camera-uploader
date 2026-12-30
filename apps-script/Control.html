@@ -250,7 +250,9 @@ function qualitiesOf(cid) {
 }
 function preferredQ(cid) {
   const q = qualitiesOf(cid);
-  const want = store.get('q.' + cid, window.innerWidth >= 700 ? 'hd' : 'sd');
+  // A camera that streams by itself starts in SD: HD takes a lot of its memory.
+  const own = GWS[cid] && gwOf(cid) === GWS[cid];
+  const want = store.get('q.' + cid, window.innerWidth >= 700 && !own ? 'hd' : 'sd');
   return q.indexOf(want) >= 0 ? want : q[q.length - 1];
 }
 function streamName(cid, q) { return q ? cid + '_' + q : cid; }

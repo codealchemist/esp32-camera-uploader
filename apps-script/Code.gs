@@ -158,7 +158,7 @@ function handleSaved_(body) {
  * Opened by you (deployment "Only myself", signed in): the control page.
  * Anyone else, e.g. the bridge's own deployment opened anonymously: a health check.
  */
-const CODE_VERSION = '0.16.0';
+const CODE_VERSION = '0.17.0';
 
 function doGet(e) {
   // ?diag=1: why the control page does or doesn't open. Only yes/no answers,
@@ -447,8 +447,13 @@ function rtcGateways_() {
 /** Which gateway gets an offer for this stream (cam3_sd): see RTC_PI above. */
 function rtcGatewayFor_(stream) {
   const own = stream.split('_')[0];
-  const g = rtcGateways_()[own];
-  return g && g.seenAgoMs < RTC_ONLINE_MS && g.cams.indexOf(stream) >= 0 ? own : RTC_PI;
+  const all = rtcGateways_();
+  const serves = id => !!all[id] && all[id].cams.indexOf(stream) >= 0;
+  const online = id => all[id].seenAgoMs < RTC_ONLINE_MS;
+  if (!serves(own)) return RTC_PI;
+  // A camera doesn't check in while someone watches it, so it can look offline to
+  // its own viewer, who may be switching quality: only an online Pi goes first then.
+  return online(own) || !(serves(RTC_PI) && online(RTC_PI)) ? own : RTC_PI;
 }
 
 /** The page is open: wake the relay up (faster check-ins) and say what it offers. */

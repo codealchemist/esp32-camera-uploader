@@ -31,9 +31,11 @@ CONF=$P/etc/drive_upload.conf
 [ "$LIVE" = yes ] && [ -n "$SCRIPT_URL" ] && [ -n "$TOKEN" ] || exit 0
 export TZ="${LOCAL_TZ:-UTC0}"
 ID=${LIVE_ID:-${CAM_NAME#yi}}
-VERSION=cam-1.0
+VERSION=cam-1.4
 POLL_IDLE=12     # seconds between check-ins; the page calls a gateway offline after 60
 POLL_HOT=2       # ...while a control page is open
+LINGER=20        # keep recording and uploads off this long after a viewer leaves: they may
+                 # be switching between SD and HD, or reconnecting
 VIEWER_GONE=30   # stop go2rtc after this long without viewers or open pages
 MIN_FREE=2500    # kB; with less memory available, stop the video: recording comes first
 API=http://127.0.0.1:1984
@@ -46,6 +48,7 @@ JQ=$P/bin/jq
 PID=""
 
 mkdir $W 2>/dev/null || exit 0  # already running
+echo $$ > $W/pid  # drive_upload.sh checks that we still run, see streaming there
 
 log() {
   echo "$(date '+%m-%d %H:%M:%S') $1" >> $LOG
@@ -71,6 +74,7 @@ write_yaml() {
   ( umask 077; cat > $YAML <<E
 streams:
   ${ID}_sd: "rtsp://${auth}127.0.0.1:${port:-554}/ch0_1.h264$media"
+  ${ID}_hd: "rtsp://${auth}127.0.0.1:${port:-554}/ch0_0.h264$media"
 api:
   listen: "127.0.0.1:1984"
 rtsp:
@@ -94,12 +98,19 @@ running() { [ -n "$PID" ] && grep -q "^State:.[^Z]" /proc/$PID/status 2>/dev/nul
 RTSP_HEX=$(printf '%04X' "$(conf RTSP_PORT | grep . || echo 554)")
 watched() { running && grep -q " 0100007F:$RTSP_HEX 01 " /proc/net/tcp; }
 
+# The hack's mqttv4 grabs a full-size photo at every motion, even with MQTT off.
+# That takes ~7 MB: next to a stream the camera swaps and freezes for 5-35 s. With
+# MQTT off nobody gets that photo, so mqttv4 is held. Held, not killed: the hack's
+# watchdog (wd.sh) would start it again.
+hold_mqtt() { [ "$(conf MQTT)" = yes ] || killall -STOP mqttv4 2>/dev/null; }
+
 # Starting a motion clip takes more memory than is left next to a stream: the
 # camera then freezes for 10-25 s. So the recorder is off while someone watches.
 # If this script dies, drive_upload.sh turns the recorder back on (see rec_on there).
 REC_OFF=/tmp/live_gateway.norec  # exists while the recorder is off
 rec_off() {
   touch $WATCHED
+  hold_mqtt  # again: it may have been restarted
   mkdir $REC_OFF 2>/dev/null && killall mp4record 2>/dev/null
 }
 rec_on() {  # without our TZ: the recorder names its folders in UTC
@@ -142,26 +153,39 @@ handle() {  # one offer, in $W/offer: {id, cam, sdp}
   id=$($JQ -r '.id // empty' $W/offer)
   t0=$(date +%s)
   rm -f $W/sdp
-  if [ "$($JQ -r .cam $W/offer)" = "${ID}_sd" ] && start_video; then
+  cam=$($JQ -r .cam $W/offer)
+  case " $STREAMS " in *" $cam "*) ;; *) cam="" ;; esac
+  if [ -n "$cam" ] && start_video; then
     rec_off
     $JQ -c '{type: "offer", sdp: .sdp}' $W/offer > $W/to_go2rtc
     $CURL -m 20 -H 'Content-Type: application/json' -d @$W/to_go2rtc \
-      "$API/api/webrtc?src=${ID}_sd" -o $W/sdp 2>/dev/null
+      "$API/api/webrtc?src=$cam" -o $W/sdp 2>/dev/null
     LAST_VIEW=$(date +%s)
   fi
   if [ -n "$($JQ -r '.sdp // empty' $W/sdp 2>/dev/null)" ]; then
     $JQ -c --arg id "$id" '{id: $id, sdp: .sdp}' $W/sdp > $W/answer
-    log "answered a viewer in $(($(date +%s) - t0))s"
+    log "answered a viewer in $(($(date +%s) - t0))s ($cam)"
+    ANSWERED=1
+    LEFT=$(date +%s)
   else
     echo "{\"id\":\"$id\",\"error\":\"The camera couldn't start its live video.\"}" > $W/answer
     log "no answer from go2rtc"
+    # The camera's video server sometimes stops sending. go2rtc can then hold on to
+    # its connection, which looks like a viewer: the recorder would stay off and new
+    # viewers unanswered. So start over, unless this round has a viewer already.
+    [ -n "$ANSWERED" ] || stop_video
   fi
   script rtc_answer $W/answer > /dev/null
 }
 
 trap 'stop_video; rm -rf $W; exit 0' INT TERM
 log "started ($ID, $VERSION)"
-echo "{\"gw\":\"$ID\",\"cams\":[\"${ID}_sd\"],\"v\":\"$VERSION\"}" > $W/hello
+hold_mqtt
+# HD only when the camera serves both streams (RTSP_STREAM in etc/system.conf).
+STREAMS="${ID}_sd"
+[ "$(conf RTSP_STREAM)" = both ] && STREAMS="$STREAMS ${ID}_hd"
+echo "{\"gw\":\"$ID\",\"cams\":[\"$(echo "$STREAMS" | sed 's/ /","/g')\"],\"v\":\"$VERSION\"}" > $W/hello
+LEFT=0  # when the last viewer left
 fails=0
 while true; do
   delay=$POLL_IDLE
@@ -175,6 +199,7 @@ while true; do
       LAST_VIEW=$(date +%s)
     fi
     n=$($JQ '.offers | length' $W/poll)
+    ANSWERED=""
     i=0
     while [ $i -lt ${n:-0} ]; do
       $JQ -c ".offers[$i]" $W/poll > $W/offer
@@ -199,9 +224,11 @@ while true; do
       # second viewer has to wait), and drive_upload.sh pauses its photos and uploads.
       rec_off
       while watched && ! low_memory; do touch $WATCHED; sleep 3; done
-      rec_on
-      LAST_VIEW=$(date +%s)
+      LEFT=$(date +%s)
+      LAST_VIEW=$LEFT
       delay=0
+    elif [ -d $REC_OFF ] && [ $((now - LEFT)) -lt $LINGER ]; then
+      touch $WATCHED
     elif rec_on; [ $((now - LAST_VIEW)) -ge $VIEWER_GONE ]; then
       log "no viewers: video off"
       stop_video
